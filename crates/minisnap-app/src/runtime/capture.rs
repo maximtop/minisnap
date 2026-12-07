@@ -203,7 +203,7 @@ pub fn execute_copy_document(
             None => {
                 tracing::debug!(
                     window_id = ?window_id,
-                    "a newer copy reached the clipboard first"
+                    "a newer copy took its turn at the clipboard first"
                 );
                 CopyOutcome::Superseded
             }
