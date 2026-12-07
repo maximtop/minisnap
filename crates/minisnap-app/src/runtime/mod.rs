@@ -81,7 +81,7 @@ pub fn show_permission_alert(capture: &dyn CaptureBackend) {
     let result = rfd::MessageDialog::new()
         .set_title("Screen Recording Permission Required")
         .set_description(
-            "minisnap needs Screen Recording permission before it can capture the screen.\n\
+            "Minisnap needs Screen Recording permission before it can capture the screen.\n\
              Enable it for minisnap in System Settings, then relaunch minisnap and try again.",
         )
         .set_buttons(rfd::MessageButtons::OkCancelCustom(

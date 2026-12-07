@@ -862,6 +862,9 @@ and maintenance costs.
 
 - UI text is English. A menu item or button that opens a dialog ends with
   `...` (`Preferences...`, `Save...`).
+- In UI text the app's name is `minisnap` inside a sentence
+  (`Relaunch minisnap`) and `Minisnap` where it starts one
+  (`Minisnap is up to date`). Log messages stay lowercase.
 - Shortcuts are written with macOS symbols in the UI and in documentation
   (`⌥⌘5`); `parse_hotkey` also accepts names (`Cmd+Alt+5`).
 - Commit subjects are imperative and start with a capital letter: `Add ...`,

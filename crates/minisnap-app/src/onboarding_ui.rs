@@ -27,7 +27,7 @@ const GRANTED_TEXT: &str = "Granted";
 /// Text of the status row when a relaunch still found the permission missing.
 const STILL_MISSING_TEXT: &str = "Still not granted";
 /// Explanation shown before access is requested.
-const INTRO_TEXT: &str = "minisnap captures the screen and records silent screencasts \
+const INTRO_TEXT: &str = "Minisnap captures the screen and records silent screencasts \
                          with the macOS screencapture tool. macOS asks for Screen \
                          Recording access once. A recording starts only when you ask \
                          for it, and a capture or recording goes only to the \
