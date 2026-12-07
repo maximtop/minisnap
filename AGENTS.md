@@ -488,7 +488,9 @@ minisnap is a long-lived menu bar process. Design for that:
   Copy, Save, and edit errors, and shows the one written last
   (`EditorState::visible_status`). Write the upload slot only through
   `EditorState::begin_upload` and `EditorState::finish_upload`, and the notice
-  only through `EditorState::set_status`.
+  only through `EditorState::set_status`. A copy that
+  `AppConfig::copy_on_capture` starts after a capture opens its editor
+  (`start_document_copy`) reuses the Copy notice.
 - The result window mirrors those slots with an export job (`ClipJob`), an
   upload status, and a notice (`ClipState::visible_status`). An export copies
   its `ExportKey` into the job, a progress or completion reply applies only
@@ -526,14 +528,15 @@ minisnap is a long-lived menu bar process. Design for that:
   SFTP test in flight. Recording counts from the request through its worker's
   terminal result, and an export counts through its completion, even if its
   window closed. Each of these ends on an event of its own (`CopyFinished`
-  for Copy), never on the shared `StatusMessage`. Accepted saves are not
-  counted: `exiting` waits for them, and the helper swaps the bundle only
-  after the process exits. Startup discovery only schedules the first check;
-  the pure `install_decision` in `update_state.rs` runs when a verified
-  update becomes ready, when the last window closes, and after busy work
-  finishes. Recheck once after the whole batch of effects of a recording
-  transition, never between effects, so the handoff from recording to result
-  has no idle gap.
+  for Copy), never on the shared `StatusMessage`. A copy that a capture starts
+  after its editor opens counts the same way, so the install waits for it.
+  Accepted saves are not counted: `exiting` waits for them, and the helper
+  swaps the bundle only after the process exits. Startup discovery only
+  schedules the first check; the pure `install_decision` in `update_state.rs`
+  runs when a verified update becomes ready, when the last window closes, and
+  after busy work finishes. Recheck once after the whole batch of effects of a
+  recording transition, never between effects, so the handoff from recording
+  to result has no idle gap.
   Spawn the detached helper before `event_loop.exit()`, defer new windows
   while it starts, and quit only after it is running. Captures, recordings,
   Preferences, and clipboard reads drop the request while the helper starts.

@@ -40,15 +40,15 @@ fn report_unapplied_status(
 }
 
 impl AppState {
-    /// Open a document or return it to the caller if the editor cannot open.
+    /// Open a document, or return it boxed when the editor cannot open.
     pub(super) fn open_editor(
         &mut self,
         event_loop: &ActiveEventLoop,
         document: ImageDocument,
-    ) -> Option<ImageDocument> {
+    ) -> Result<WindowId, Box<ImageDocument>> {
         if self.is_handing_off() {
             tracing::debug!("the editor is deferred while the app hands off");
-            return Some(document);
+            return Err(Box::new(document));
         }
         let opened = self.window_host.open_editor(
             event_loop,
@@ -58,18 +58,18 @@ impl AppState {
             self.config.gdrive.public_by_default,
         );
         match opened {
-            Ok(_) => {
+            Ok(window_id) => {
                 self.sync_dock_icon();
                 macos::activate_app();
                 tracing::debug!(
                     windows = self.window_host.window_count(),
                     "editor window opened"
                 );
-                None
+                Ok(window_id)
             }
             Err((error, document)) => {
                 tracing::error!(%error, "the editor window was not created");
-                Some(*document)
+                Err(document)
             }
         }
     }
@@ -77,7 +77,10 @@ impl AppState {
     /// Reopen the last closed editor's document through the shared open path.
     pub(super) fn open_last_image(&mut self, event_loop: &ActiveEventLoop) {
         let mut last_image = std::mem::take(&mut self.last_image);
-        last_image.reopen(|document| self.open_editor(event_loop, document));
+        last_image.reopen(|document| match self.open_editor(event_loop, document) {
+            Ok(_) => None,
+            Err(document) => Some(*document),
+        });
         self.last_image = last_image;
         self.sync_open_last_image_item();
     }
@@ -160,19 +163,24 @@ impl AppState {
         self.maybe_install_update();
     }
 
+    /// Copy a window's current document to the clipboard.
+    pub(super) fn start_document_copy(&mut self, window_id: WindowId) {
+        if let Some(document) = self.window_host.document_for(window_id) {
+            self.busy.start_copy();
+            runtime::spawn_copy_document(
+                window_id,
+                runtime::snapshot_for_export(document),
+                self.clipboard.clone(),
+                self.proxy.clone(),
+            );
+        }
+    }
+
     pub(super) fn handle_editor_action(&mut self, window_id: WindowId, action: EditorAction) {
         match action {
             EditorAction::None => {}
             EditorAction::Copy => {
-                if let Some(document) = self.window_host.document_for(window_id) {
-                    self.busy.start_copy();
-                    runtime::spawn_copy_document(
-                        window_id,
-                        runtime::snapshot_for_export(document),
-                        self.clipboard.clone(),
-                        self.proxy.clone(),
-                    );
-                }
+                self.start_document_copy(window_id);
             }
             EditorAction::Save => {
                 self.window_host.interrupt_canvas_gesture(window_id);

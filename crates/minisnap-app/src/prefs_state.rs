@@ -96,6 +96,9 @@ pub struct PrefsState {
     /// The upload destination the app starts with; `Save` persists it as the
     /// startup choice, while the editor keeps its own session selection.
     pub default_upload: UploadDestination,
+    /// Whether each new screenshot reaches the clipboard as captured;
+    /// `Save` writes it to `config.toml`.
+    pub copy_on_capture: bool,
     /// The channel chosen in the form; `None` follows the running build.
     pub update_channel: Option<UpdateChannel>,
     /// Read-only label text for the running build, set when Preferences opens.
@@ -164,6 +167,7 @@ struct SavedPrefs {
     filename_template: String,
     theme: ThemeSetting,
     default_upload: UploadDestination,
+    copy_on_capture: bool,
     update_channel: Option<UpdateChannel>,
     sftp_host: String,
     sftp_port: String,
@@ -196,6 +200,7 @@ impl SavedPrefs {
             filename_template: state.filename_template.clone(),
             theme: state.theme,
             default_upload: state.default_upload,
+            copy_on_capture: state.copy_on_capture,
             update_channel: state.update_channel,
             sftp_host: state.sftp_host.clone(),
             sftp_port: state.sftp_port.clone(),
@@ -268,6 +273,7 @@ impl PrefsState {
             filename_template: config.filename_template.clone(),
             theme: config.theme,
             default_upload: config.default_upload,
+            copy_on_capture: config.copy_on_capture,
             update_channel: config.update_channel,
             running_version: String::new(),
             effective_update_channel: effective_channel,
@@ -400,6 +406,7 @@ impl PrefsState {
             filename_template,
             theme: self.theme,
             default_upload: self.default_upload,
+            copy_on_capture: self.copy_on_capture,
             update_channel: self.update_channel,
             update_feed_url: self.update_feed_url.clone(),
             hotkeys: HotkeyConfig {

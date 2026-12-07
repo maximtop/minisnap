@@ -288,6 +288,9 @@ pub struct AppConfig {
     /// The saved startup destination. The session starts with
     /// [`session_upload_destination`] of it, and may change it later.
     pub default_upload: UploadDestination,
+    /// Whether each new screenshot is copied to the clipboard as captured when
+    /// its editor opens.
+    pub copy_on_capture: bool,
     /// `None` means the channel follows the running build.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_channel: Option<UpdateChannel>,
@@ -312,6 +315,7 @@ impl Default for AppConfig {
             filename_template: DEFAULT_FILENAME_TEMPLATE.to_string(),
             theme: ThemeSetting::default(),
             default_upload: UploadDestination::default(),
+            copy_on_capture: false,
             update_channel: None,
             update_feed_url: DEFAULT_UPDATE_FEED_URL.to_string(),
             hotkeys: HotkeyConfig::default(),

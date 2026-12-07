@@ -95,6 +95,10 @@ If you select text in the status message, `⌘C` copies that text. Press `⌘W`
 to close the editor. An accepted save finishes after the window closes. A
 notification reports any failure.
 
+Turn on **After capture** in **Preferences...** to copy each new screenshot
+to the clipboard as captured, without annotations, when its editor opens.
+`⌘C` still copies the image with your annotations.
+
 ## Record and trim a clip
 
 Recordings include the cursor and have no audio. For an area recording, drag
@@ -144,6 +148,9 @@ result. Type `%y` for a two-digit year.
 
 **Theme** follows macOS by default. Choose **Light** or **Dark** to use a
 fixed appearance.
+
+**After capture** copies each new screenshot to the clipboard as captured,
+without annotations, when its editor opens. `⌘C` copies what you annotated.
 
 ### SFTP
 

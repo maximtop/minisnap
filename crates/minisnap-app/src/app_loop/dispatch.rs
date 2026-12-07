@@ -154,7 +154,12 @@ impl ApplicationHandler<AppEvent> for AppState {
                 self.busy.finish_capture();
                 match result {
                     CaptureResult::Captured(image) => {
-                        drop(self.open_editor(event_loop, ImageDocument::new(image)));
+                        let opened = self.open_editor(event_loop, ImageDocument::new(image));
+                        if let Ok(window_id) = opened
+                            && self.config.copy_on_capture
+                        {
+                            self.start_document_copy(window_id);
+                        }
                     }
                     CaptureResult::Cancelled => {}
                     CaptureResult::PermissionDenied => self.report_denied_capture(),

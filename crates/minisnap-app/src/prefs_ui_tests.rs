@@ -8,7 +8,7 @@ use crate::test_support::{
 };
 
 /// Screen height that fits the whole General tab in a `gdrive` build.
-const PREFS_SCREEN: [f32; 2] = [900.0, 820.0];
+const PREFS_SCREEN: [f32; 2] = [900.0, 960.0];
 
 fn run_frame<R>(
     ctx: &egui::Context,
@@ -1727,6 +1727,32 @@ fn test_draw_general_tab_theme_row_selects_the_theme() {
             "clicking `{key}` must change only the draft until Save"
         );
     }
+}
+
+#[test]
+fn test_general_tab_copy_on_capture_switch_toggles_the_draft() {
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx, ThemeSetting::Light);
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut state = prefs_state();
+    assert!(
+        !state.copy_on_capture,
+        "a fresh form must start with the copy after capture off"
+    );
+
+    let action = click_widget(&ctx, "copy_on_capture_switch", |ctx| {
+        draw_prefs_ui(ctx, &mut state)
+    });
+
+    assert!(
+        state.copy_on_capture,
+        "clicking the switch must turn the copy after capture on"
+    );
+    assert_eq!(
+        action,
+        PrefsAction::None,
+        "toggling the switch must report no action"
+    );
 }
 
 #[test]
