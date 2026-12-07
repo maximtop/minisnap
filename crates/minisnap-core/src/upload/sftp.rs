@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use russh::client::AuthResult;
-use russh::keys::PrivateKeyWithHashAlg;
+use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::AgentClient;
+use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{OpenFlags, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -133,8 +134,14 @@ impl russh::client::Handler for SftpClientHandler {
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &russh::keys::PublicKey,
+        server_host_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        let PublicKeyOrCertificate::PublicKey { key, .. } = server_host_key else {
+            return Err(HandlerError::HostKey(
+                "server host certificates are not supported".to_string(),
+            ));
+        };
+
         let _ = self.prompt_active.send(true);
         let _pause = PromptActiveGuard {
             sender: self.prompt_active.clone(),
@@ -145,7 +152,7 @@ impl russh::client::Handler for SftpClientHandler {
             self.prompter.as_ref(),
             &self.host,
             self.port,
-            server_public_key,
+            key,
         )
         .await
         .map_err(HandlerError::HostKey)
@@ -190,6 +197,7 @@ pub struct SftpUploader {
 }
 
 impl SftpUploader {
+    /// Create an uploader that uses the user's known hosts file.
     pub fn new(
         config: SftpConfig,
         secrets: Arc<dyn SecretStore>,
@@ -198,6 +206,7 @@ impl SftpUploader {
         Self::with_known_hosts(config, secrets, KnownHostsStore::default(), prompter)
     }
 
+    /// Create an uploader that uses the supplied known hosts store.
     pub fn with_known_hosts(
         config: SftpConfig,
         secrets: Arc<dyn SecretStore>,
@@ -305,7 +314,7 @@ impl SftpUploader {
             port: self.config.port,
             prompt_active: prompt_tx,
         };
-        let connect_config = Arc::new(russh::client::Config::default());
+        let connect_config = Arc::new(sftp_client_config());
         let address = (self.config.host.as_str(), self.config.port);
         // Only the TCP connect is timed out outright: the SSH handshake may wait
         // for the user to answer the host key dialog, which pauses its deadline.
@@ -338,6 +347,17 @@ impl SftpUploader {
             .await?
             .map_err(|err| UploadError::Transport(err.to_string()))
     }
+}
+
+fn sftp_client_config() -> russh::client::Config {
+    let mut config = russh::client::Config::default();
+    // Keep the russh 0.54 fallbacks for servers that require HMAC-SHA1.
+    config
+        .preferred
+        .mac
+        .to_mut()
+        .extend([russh::mac::HMAC_SHA1_ETM, russh::mac::HMAC_SHA1]);
+    config
 }
 
 /// Timeout applied to one best-effort teardown operation.
@@ -661,8 +681,11 @@ async fn authenticate_with_agent(
         .flatten();
 
     for identity in identities {
+        let AgentIdentity::PublicKey { key, .. } = identity else {
+            continue;
+        };
         last = handle
-            .authenticate_publickey_with(username.to_string(), identity, hash_alg, &mut agent)
+            .authenticate_publickey_with(username.to_string(), key, hash_alg, &mut agent)
             .await
             .map_err(|err| UploadError::Auth(format!("the SSH agent failed to sign: {err}")))?;
         if last == AuthResult::Success {

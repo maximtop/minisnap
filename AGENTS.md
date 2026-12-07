@@ -34,7 +34,8 @@ to SFTP only.
 
 - **Language/Version**: Rust, edition 2024, stable toolchain. The repository
   has no `rust-toolchain` file; CI installs `stable`. The code uses let
-  chains, which need Rust 1.88 or newer.
+  chains, which need Rust 1.88, and `russh` declares `rust-version` 1.89,
+  so the build needs Rust 1.89 or newer.
 - **Primary Dependencies**:
     - App shell: `winit` 0.30, `tray-icon`, `global-hotkey`, `objc2-app-kit`,
       `rfd` (native dialogs).
@@ -47,11 +48,12 @@ to SFTP only.
       and `dispatch2` (AVPlayer playback and AVAssetImageGenerator thumbnails);
       exports shell out to `/usr/bin/avconvert`.
     - Upload: `russh` and `russh-sftp` (SFTP), `reqwest` with rustls (updates
-      and Google Drive), `tokio`. The `gdrive` feature makes `oauth2`,
-      `webbrowser`, `url`, and `serde_json` optional direct dependencies of
-      `minisnap-core`; only `oauth2` leaves the default build, because `url`
-      and `serde_json` still arrive through `reqwest`, and `webbrowser`
-      through `egui-winit`.
+      and Google Drive), `tokio`. `russh` runs with its default features off
+      and `ring` as its crypto backend, the same one rustls uses. The
+      `gdrive` feature makes `oauth2`, `webbrowser`, `url`, and `serde_json`
+      optional direct dependencies of `minisnap-core`; only `oauth2` leaves
+      the default build, because `url` and `serde_json` still arrive through
+      `reqwest`, and `webbrowser` through `egui-winit`.
     - System: `arboard` (clipboard), `keyring` (Keychain), `serde` and
       `toml_edit` (configuration), `tracing`, `thiserror`.
 - **Storage**: No database. Settings live in
@@ -820,8 +822,10 @@ Rules:
   attack surface and build time.
 - **Use the latest stable version.** Check crates.io when adding a
   dependency instead of copying a version from memory.
-- **Keep the stack pure Rust.** Do not add crates that need OpenSSL,
-  `libssh2`, or another C library; TLS goes through rustls.
+- **Keep the stack pure Rust.** The one exception is `ring`, the crypto
+  backend of rustls and `russh`. Do not add crates that need OpenSSL,
+  `libssh2`, `aws-lc-sys`, cmake, or another C library; TLS goes through
+  rustls.
 - **Disable unused default features**, as `image` and `reqwest` do.
 - Keep the `egui`, `egui-winit`, `egui-wgpu`, and `wgpu` versions compatible
   with each other; upgrade them together.
