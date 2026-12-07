@@ -103,7 +103,7 @@ fn main() {
 
     if let Err(err) = app_loop::run(updated_from) {
         tracing::error!(error = %err, "minisnap could not start");
-        eprintln!("minisnap could not start: {err}");
+        eprintln!("Minisnap could not start: {err}");
         std::process::exit(1);
     }
 }

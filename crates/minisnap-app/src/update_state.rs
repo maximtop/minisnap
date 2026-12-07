@@ -8,7 +8,7 @@ use minisnap_core::update::version::AppVersion;
 use crate::runtime::NOTIFICATION_TITLE;
 
 /// Message a manual check sends when the running build is current.
-pub(crate) const UP_TO_DATE_MESSAGE: &str = "minisnap is up to date";
+pub(crate) const UP_TO_DATE_MESSAGE: &str = "Minisnap is up to date";
 
 /// Message a manual check sends when this build cannot install updates.
 pub(crate) const UPDATE_UNAVAILABLE_MESSAGE: &str =
