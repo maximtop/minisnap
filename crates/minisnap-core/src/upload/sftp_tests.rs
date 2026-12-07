@@ -330,9 +330,7 @@ fn test_sftp_client_config_keeps_sha1_macs_as_fallbacks() {
     assert_eq!(&macs[defaults.len()..], [HMAC_SHA1_ETM, HMAC_SHA1]);
 }
 
-#[tokio::test]
-async fn test_check_server_key_rejects_host_certificate_without_prompting() {
-    let config = valid_config();
+fn sample_host_certificate(principal: &str) -> russh::keys::Certificate {
     let ca = PrivateKey::random(&mut safe_rng(), russh::keys::Algorithm::Ed25519)
         .expect("a CA key is generated");
     let mut builder = Builder::new_with_random_nonce(&mut safe_rng(), sample_key(), 0, u64::MAX)
@@ -340,9 +338,58 @@ async fn test_check_server_key_rejects_host_certificate_without_prompting() {
     builder
         .cert_type(CertType::Host)
         .expect("the certificate type is set")
-        .valid_principal(&config.host)
+        .valid_principal(principal)
         .expect("the host is a valid principal");
-    let certificate = builder.sign(&ca).expect("the host certificate is signed");
+    builder.sign(&ca).expect("the host certificate is signed")
+}
+
+#[test]
+fn test_plain_agent_keys_skips_certificates_and_keeps_key_order() {
+    let first = sample_key();
+    let second = sample_key();
+    let identities = vec![
+        AgentIdentity::PublicKey {
+            key: first.clone(),
+            comment: "first".to_string(),
+        },
+        AgentIdentity::Certificate {
+            certificate: sample_host_certificate("example.com"),
+            comment: "certificate".to_string(),
+        },
+        AgentIdentity::PublicKey {
+            key: second.clone(),
+            comment: "second".to_string(),
+        },
+    ];
+
+    let keys = plain_agent_keys(identities).expect("plain keys are kept");
+
+    assert_eq!(keys, vec![first, second]);
+}
+
+#[test]
+fn test_plain_agent_keys_reports_certificate_only_agent_locally() {
+    let identities = vec![AgentIdentity::Certificate {
+        certificate: sample_host_certificate("example.com"),
+        comment: "certificate".to_string(),
+    }];
+
+    let err = plain_agent_keys(identities).expect_err("a certificate-only agent is refused");
+
+    assert!(matches!(err, UploadError::Auth(message) if message.contains("only certificates")));
+}
+
+#[test]
+fn test_plain_agent_keys_reports_empty_agent() {
+    let err = plain_agent_keys(Vec::new()).expect_err("an empty agent is refused");
+
+    assert!(matches!(err, UploadError::Auth(message) if message.contains("no identities")));
+}
+
+#[tokio::test]
+async fn test_check_server_key_rejects_host_certificate_without_prompting() {
+    let config = valid_config();
+    let certificate = sample_host_certificate(&config.host);
 
     let dir = unique_temp_dir("host-certificate");
     let known_hosts_path = dir.join("known_hosts");

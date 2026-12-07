@@ -664,11 +664,7 @@ async fn authenticate_with_agent(
         .await
         .map_err(|err| UploadError::Auth(format!("the SSH agent could not list keys: {err}")))?;
 
-    if identities.is_empty() {
-        return Err(UploadError::Auth(
-            "the SSH agent holds no identities".to_string(),
-        ));
-    }
+    let keys = plain_agent_keys(identities)?;
 
     let mut last = AuthResult::Failure {
         remaining_methods: russh::MethodSet::empty(),
@@ -680,10 +676,7 @@ async fn authenticate_with_agent(
         .map_err(|err| UploadError::Transport(err.to_string()))?
         .flatten();
 
-    for identity in identities {
-        let AgentIdentity::PublicKey { key, .. } = identity else {
-            continue;
-        };
+    for key in keys {
         last = handle
             .authenticate_publickey_with(username.to_string(), key, hash_alg, &mut agent)
             .await
@@ -694,6 +687,32 @@ async fn authenticate_with_agent(
     }
 
     Ok(last)
+}
+
+/// Keep the agent's plain public keys; minisnap does not authenticate with certificates.
+fn plain_agent_keys(
+    identities: Vec<AgentIdentity>,
+) -> Result<Vec<russh::keys::PublicKey>, UploadError> {
+    if identities.is_empty() {
+        return Err(UploadError::Auth(
+            "the SSH agent holds no identities".to_string(),
+        ));
+    }
+
+    let keys: Vec<_> = identities
+        .into_iter()
+        .filter_map(|identity| match identity {
+            AgentIdentity::PublicKey { key, .. } => Some(key),
+            AgentIdentity::Certificate { .. } => None,
+        })
+        .collect();
+    if keys.is_empty() {
+        return Err(UploadError::Auth(
+            "the SSH agent holds only certificates, which minisnap does not use".to_string(),
+        ));
+    }
+
+    Ok(keys)
 }
 
 /// Expand a leading `~` or `~/` using the current user's home directory.
