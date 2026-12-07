@@ -1,0 +1,5 @@
+/target
+/.sdd
+.DS_Store
+*.app
+.env

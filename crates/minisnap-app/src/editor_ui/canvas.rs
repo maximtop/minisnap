@@ -1,0 +1,305 @@
+use std::time::Instant;
+
+use egui::{Color32, Pos2, Rect, Sense, Vec2};
+use minisnap_core::document::Annotation;
+
+use crate::editor_state::{EditorState, ViewportTransform, scroll_pan};
+
+use super::EditorAction;
+use super::crop::{active_crop_rect, crop_selection_rect, draw_crop_controls, paint_crop_overlay};
+use super::input::handle_pointer;
+use super::paint::{
+    is_live_effect_drag, paint_active_draft, paint_arrow, paint_box_shape, paint_callout,
+    paint_effect_outline, paint_highlight, paint_selection_halo, paint_selection_handles,
+    paint_text,
+};
+use super::status::draw_canvas_status;
+use super::text_edit::{draw_inline_text, inline_draft_layout, update_inline_ime_cursor};
+
+/// Screen radius that makes an annotation selectable, in logical points.
+const SELECTION_HIT_RADIUS: f32 = 8.0;
+
+/// Side of one square of the checkerboard behind transparent pixels, in points.
+const CHECKER_CELL_POINTS: f32 = 8.0;
+
+/// Zoom factor applied by the toolbar and keyboard zoom controls.
+pub(super) const ZOOM_STEP: f32 = 1.2;
+
+/// The two-by-two checker texture, anchored to the image when painted.
+fn checker_image(tokens: &crate::theme::Tokens) -> egui::ColorImage {
+    let mut image = egui::ColorImage::new([2, 2], tokens.checker_light);
+    image.pixels[1] = tokens.checker_dark;
+    image.pixels[2] = tokens.checker_dark;
+    image
+}
+
+fn checker_texture(ctx: &egui::Context, tokens: &crate::theme::Tokens) -> egui::TextureHandle {
+    let id = egui::Id::new(("minisnap_checker", tokens.theme == egui::Theme::Dark));
+    if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return texture;
+    }
+
+    let texture = ctx.load_texture(
+        "minisnap_checker",
+        checker_image(tokens),
+        egui::TextureOptions {
+            wrap_mode: egui::TextureWrapMode::Repeat,
+            ..egui::TextureOptions::NEAREST
+        },
+    );
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    texture
+}
+
+/// Paint the transparency checkerboard of the given theme behind an image.
+///
+/// One repeating texture is anchored to the image, so the cost stays constant
+/// while the view moves.
+fn paint_checkerboard(
+    painter: &egui::Painter,
+    image_rect: egui::Rect,
+    tokens: &crate::theme::Tokens,
+) {
+    if image_rect.intersect(painter.clip_rect()).is_negative() {
+        return;
+    }
+
+    let texture = checker_texture(painter.ctx(), tokens);
+    let uv = egui::Rect::from_min_size(
+        Pos2::ZERO,
+        Vec2::new(
+            image_rect.width() / (2.0 * CHECKER_CELL_POINTS),
+            image_rect.height() / (2.0 * CHECKER_CELL_POINTS),
+        ),
+    );
+    painter.image(texture.id(), image_rect, uv, Color32::WHITE);
+}
+
+pub(super) fn draw_canvas(
+    ctx: &egui::Context,
+    state: &mut EditorState,
+    texture_id: egui::TextureId,
+    scale_factor: f32,
+    fit_requested: bool,
+    now: Instant,
+    action: &mut EditorAction,
+) {
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE)
+        .show(ctx, |ui| {
+            let rect = ui.max_rect();
+
+            if state.apply_initial_zoom_if_pending([rect.width(), rect.height()], scale_factor) {
+                ui.ctx().request_repaint();
+            }
+
+            if fit_requested {
+                state.fit_to_canvas([rect.width(), rect.height()], scale_factor);
+            }
+
+            let response = ui.allocate_rect(rect, Sense::click_and_drag());
+            crate::widget_record::record_widget("canvas", &response);
+            let input_transform = ViewportTransform::new(
+                [rect.min.x, rect.min.y],
+                [rect.width(), rect.height()],
+                [state.document.width(), state.document.height()],
+                state.zoom,
+                state.pan,
+                scale_factor,
+            );
+
+            handle_scroll(
+                ctx,
+                &response,
+                state,
+                [rect.width(), rect.height()],
+                scale_factor,
+            );
+            handle_pointer(ui, &response, state, &input_transform);
+            let inline_range = draw_inline_text(ui, state, &input_transform);
+
+            let transform = ViewportTransform::new(
+                [rect.min.x, rect.min.y],
+                [rect.width(), rect.height()],
+                [state.document.width(), state.document.height()],
+                state.zoom,
+                state.pan,
+                scale_factor,
+            );
+            let inline_layout = inline_draft_layout(state);
+            update_inline_ime_cursor(ctx, state, &transform, inline_layout.as_ref(), inline_range);
+            let painter = ui.painter_at(rect);
+            let tokens = crate::theme::tokens(ctx);
+
+            painter.rect_filled(rect, 0.0, tokens.canvas);
+
+            let image_rect = image_rect_of(&transform);
+            crate::widget_record::record_widget_rect("image", image_rect);
+            paint_checkerboard(&painter, image_rect, tokens);
+            let image_painter = ui.painter_at(image_rect.intersect(rect));
+            painter.image(
+                texture_id,
+                image_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+
+            paint_document(&image_painter, state, &transform);
+            paint_active_draft(
+                &painter,
+                state,
+                &transform,
+                inline_layout.as_ref(),
+                inline_range,
+            );
+            paint_selection_handles(&painter, state, &transform);
+
+            let crop = active_crop_rect(state);
+            if let Some(crop) = crop {
+                paint_crop_overlay(&image_painter, crop, &transform);
+            }
+
+            let status_rect = draw_canvas_status(ctx, state, rect, now, action);
+            if let Some(crop) = crop {
+                draw_crop_controls(
+                    ctx,
+                    rect,
+                    crop_selection_rect(crop, &transform),
+                    crop,
+                    state,
+                    status_rect,
+                );
+            }
+        });
+}
+
+fn paint_document(painter: &egui::Painter, state: &EditorState, transform: &ViewportTransform) {
+    for index in 0..state.document.annotations.len() {
+        let Some(annotation) = state.displayed_annotation(index) else {
+            continue;
+        };
+        if state.selection == Some(index) {
+            paint_selection_halo(painter, transform, annotation);
+        }
+        match annotation {
+            Annotation::Arrow {
+                start,
+                end,
+                color,
+                stroke_width,
+            } => paint_arrow(painter, transform, *start, *end, *color, *stroke_width),
+            Annotation::Highlight {
+                points,
+                color,
+                stroke_width,
+            } => paint_highlight(painter, transform, points, *color, *stroke_width),
+            Annotation::Text {
+                position,
+                content,
+                color,
+                font_size,
+                rotation_radians,
+            } => paint_text(
+                painter,
+                transform,
+                *position,
+                content,
+                *color,
+                *font_size,
+                *rotation_radians,
+            ),
+            Annotation::Rectangle {
+                rect,
+                color,
+                stroke_width,
+                filled,
+            } => paint_box_shape(
+                painter,
+                transform,
+                *rect,
+                *color,
+                *stroke_width,
+                *filled,
+                false,
+            ),
+            Annotation::Ellipse {
+                rect,
+                color,
+                stroke_width,
+                filled,
+            } => paint_box_shape(
+                painter,
+                transform,
+                *rect,
+                *color,
+                *stroke_width,
+                *filled,
+                true,
+            ),
+            Annotation::Callout {
+                anchor,
+                head,
+                content,
+                color,
+                font_size,
+            } => paint_callout(
+                painter, transform, *anchor, *head, content, *color, *font_size,
+            ),
+            Annotation::Blur { rect, .. } | Annotation::Spotlight { rect } => {
+                if is_live_effect_drag(state, index) || state.is_pending_effect(index) {
+                    paint_effect_outline(painter, transform, *rect);
+                }
+            }
+        }
+    }
+}
+
+fn handle_scroll(
+    ctx: &egui::Context,
+    response: &egui::Response,
+    state: &mut EditorState,
+    canvas_size: [f32; 2],
+    scale_factor: f32,
+) {
+    if !response.hovered() {
+        return;
+    }
+
+    let (scroll, pinch) = ctx.input(|input| (input.smooth_scroll_delta, input.zoom_delta()));
+    if (pinch - 1.0).abs() > f32::EPSILON {
+        state.zoom_by(pinch);
+    } else if scroll.x.abs() > f32::EPSILON || scroll.y.abs() > f32::EPSILON {
+        let transform = ViewportTransform::new(
+            [0.0, 0.0],
+            canvas_size,
+            [state.document.width(), state.document.height()],
+            state.zoom,
+            state.pan,
+            scale_factor,
+        );
+        state.pan = scroll_pan(
+            state.pan,
+            [scroll.x, scroll.y],
+            canvas_size,
+            transform.logical_image_size(),
+        );
+    }
+}
+
+/// Screen rectangle that the image occupies.
+pub(super) fn image_rect_of(transform: &ViewportTransform) -> Rect {
+    let logical_size = transform.logical_image_size();
+    Rect::from_min_size(
+        Pos2::new(transform.origin[0], transform.origin[1]),
+        Vec2::new(logical_size[0], logical_size[1]),
+    )
+}
+
+/// Image-space hit tolerance for the current zoom.
+pub(super) fn selection_tolerance(transform: &ViewportTransform) -> f32 {
+    SELECTION_HIT_RADIUS / transform.points_per_pixel().max(f32::EPSILON)
+}
+
+#[cfg(test)]
+#[path = "canvas_tests.rs"]
+mod tests;

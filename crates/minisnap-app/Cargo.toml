@@ -1,0 +1,56 @@
+[package]
+name = "minisnap-app"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[features]
+gdrive = ["minisnap-core/gdrive"]
+
+[dependencies]
+minisnap-core = { path = "../minisnap-core" }
+egui = "0.31"
+egui-winit = "0.31"
+egui-wgpu = "0.31"
+wgpu = "24"
+winit = "0.30"
+tray-icon = "0.21"
+global-hotkey = "0.7"
+rfd = "0.15"
+pollster = "0.4"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+async-trait = "0.1"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSButton",
+    "NSControl",
+    "NSEvent",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSString",
+    "NSURL",
+    "objc2-core-foundation",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "CALayer",
+    "CAMetalLayer",
+] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+minisnap-core = { path = "../minisnap-core", features = ["test-util"] }
+
+[lints]
+workspace = true

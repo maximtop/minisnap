@@ -1,0 +1,382 @@
+use image::Rgba;
+use minisnap_core::clipboard::{ClipboardError, MockClipboard};
+use minisnap_core::document::{Annotation, EditCommand};
+use minisnap_core::notify::MockNotifier;
+
+use super::super::test_doubles::{MockCapture, RecordingSender, Reply, sample_image};
+use super::*;
+
+#[test]
+fn test_execute_capture_reports_every_outcome_through_capture_finished() {
+    let sender = RecordingSender::default();
+    let notifier = MockNotifier::new();
+
+    let captured = MockCapture::new(Reply::Captured(sample_image()), Reply::Cancelled);
+    execute_capture(CaptureKind::Area, &captured, &notifier, &sender);
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::CaptureFinished(CaptureResult::Captured(image)) => {
+            assert_eq!(image.dimensions(), (3, 2));
+            assert_eq!(image.get_pixel(0, 0).0, [9, 8, 7, 255]);
+        }
+        other => panic!("expected a captured event, got {other:?}"),
+    }
+    assert!(notifier.sent().is_empty());
+
+    execute_capture(CaptureKind::Fullscreen, &captured, &notifier, &sender);
+    let events = sender.take();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [AppEvent::CaptureFinished(CaptureResult::Cancelled)]
+        ),
+        "a cancelled capture must still notify the event loop: {events:?}"
+    );
+
+    let denied = MockCapture::new(Reply::PermissionDenied, Reply::PermissionDenied);
+    execute_capture(CaptureKind::Area, &denied, &notifier, &sender);
+    let events = sender.take();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [AppEvent::CaptureFinished(CaptureResult::PermissionDenied)]
+        ),
+        "a denied capture must report the missing permission: {events:?}"
+    );
+
+    let failed = MockCapture::new(Reply::CommandFailed, Reply::CommandFailed);
+    execute_capture(CaptureKind::Area, &failed, &notifier, &sender);
+    let events = sender.take();
+    match &events[0] {
+        AppEvent::CaptureFinished(CaptureResult::Failed(message)) => assert!(
+            message.contains("screencapture exploded"),
+            "the failure must carry the detail: {message}"
+        ),
+        other => panic!("expected a failed capture event, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_execute_capture_scales_an_oversized_image_and_notifies() {
+    let sender = RecordingSender::default();
+    let notifier = MockNotifier::new();
+    let oversized = RgbaImage::from_pixel(2, 20000, Rgba([5, 6, 7, 255]));
+    let capture = MockCapture::new(Reply::Captured(oversized), Reply::Cancelled);
+
+    execute_capture(CaptureKind::Area, &capture, &notifier, &sender);
+
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::CaptureFinished(CaptureResult::Captured(image)) => {
+            assert_eq!(image.dimensions(), (2, 16384));
+        }
+        other => panic!("expected a captured event, got {other:?}"),
+    }
+    let sent = notifier.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].1,
+        "Image was larger than 16384 px and was scaled down to 2 × 16384 px"
+    );
+}
+
+#[test]
+fn test_execute_capture_refuses_a_zero_side_image() {
+    let sender = RecordingSender::default();
+    let notifier = MockNotifier::new();
+    let empty = RgbaImage::new(0, 5);
+    let capture = MockCapture::new(Reply::Captured(empty), Reply::Cancelled);
+
+    execute_capture(CaptureKind::Area, &capture, &notifier, &sender);
+
+    assert!(
+        matches!(
+            sender.take().as_slice(),
+            [AppEvent::CaptureFinished(CaptureResult::Cancelled)]
+        ),
+        "a refused capture must still notify the event loop"
+    );
+    let sent = notifier.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, INVALID_IMAGE_SIZE_MESSAGE);
+}
+
+#[test]
+fn test_execute_clipboard_open_sends_editor_or_empty_notification() {
+    let clipboard = MockClipboard::new();
+    clipboard.set_image(Some(sample_image()));
+    let notifier = MockNotifier::new();
+    let sender = RecordingSender::default();
+
+    execute_clipboard_open(&clipboard, &notifier, &sender);
+
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::ClipboardReadFinished { image: Some(image) } => {
+            assert_eq!(image.dimensions(), (3, 2));
+        }
+        other => panic!("expected a clipboard result, got {other:?}"),
+    }
+    assert!(notifier.sent().is_empty());
+
+    let empty = MockClipboard::new();
+    execute_clipboard_open(&empty, &notifier, &sender);
+
+    let events = sender.take();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [AppEvent::ClipboardReadFinished { image: None }]
+        ),
+        "an empty clipboard must still report the finished read: {events:?}"
+    );
+    let sent = notifier.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, EMPTY_CLIPBOARD_MESSAGE);
+}
+
+#[test]
+fn test_execute_clipboard_open_scales_an_oversized_image_and_notifies() {
+    let clipboard = MockClipboard::new();
+    clipboard.set_image(Some(RgbaImage::from_pixel(2, 20000, Rgba([1, 2, 3, 255]))));
+    let notifier = MockNotifier::new();
+    let sender = RecordingSender::default();
+
+    execute_clipboard_open(&clipboard, &notifier, &sender);
+
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::ClipboardReadFinished { image: Some(image) } => {
+            assert_eq!(image.dimensions(), (2, 16384))
+        }
+        other => panic!("expected a clipboard result, got {other:?}"),
+    }
+    let sent = notifier.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].1,
+        "Image was larger than 16384 px and was scaled down to 2 × 16384 px"
+    );
+}
+
+#[test]
+fn test_execute_clipboard_open_refuses_a_zero_side_image() {
+    let clipboard = MockClipboard::new();
+    clipboard.set_image(Some(RgbaImage::new(0, 4)));
+    let notifier = MockNotifier::new();
+    let sender = RecordingSender::default();
+
+    execute_clipboard_open(&clipboard, &notifier, &sender);
+
+    let events = sender.take();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [AppEvent::ClipboardReadFinished { image: None }]
+        ),
+        "a refused image must finish the read without an editor: {events:?}"
+    );
+    let sent = notifier.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, INVALID_IMAGE_SIZE_MESSAGE);
+}
+
+#[test]
+fn test_copy_document_flattens_annotations_and_writes_clipboard_image() {
+    let mut document =
+        ImageDocument::new(RgbaImage::from_pixel(120, 80, Rgba([255, 255, 255, 255])));
+    document
+        .apply(EditCommand::AddAnnotation(Annotation::Arrow {
+            start: [10.0, 40.0],
+            end: [110.0, 40.0],
+            color: [255, 0, 0, 255],
+            stroke_width: 6.0,
+        }))
+        .expect("the arrow is added");
+
+    let clipboard = MockClipboard::new();
+
+    copy_document(&document, &clipboard).expect("copying succeeds");
+
+    let written = clipboard
+        .read_image()
+        .expect("reading the mock clipboard succeeds")
+        .expect("the clipboard holds the flattened image");
+    assert_eq!(written.dimensions(), (120, 80));
+    let shaft = written.get_pixel(40, 40);
+    assert!(
+        shaft[0] > 200 && shaft[1] < 80 && shaft[2] < 80,
+        "the copied image must include the annotation, got {shaft:?}"
+    );
+}
+
+#[test]
+fn test_execute_copy_document_reports_copied_image() {
+    let window_id = WindowId::dummy();
+    let document = ImageDocument::new(sample_image());
+    let clipboard = MockClipboard::new();
+    let sender = RecordingSender::default();
+
+    execute_copy_document(window_id, &document, &clipboard, &sender);
+
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::CopyFinished {
+            window_id: event_window,
+            message,
+            is_error,
+        } => {
+            assert_eq!(*event_window, window_id);
+            assert_eq!(message, "Image copied to the clipboard");
+            assert!(!is_error);
+        }
+        other => panic!("expected a copy result, got {other:?}"),
+    }
+    let written = clipboard
+        .read_image()
+        .expect("reading the mock clipboard succeeds")
+        .expect("the clipboard holds the copied image");
+    assert_eq!(written.dimensions(), (3, 2));
+}
+
+#[test]
+fn test_execute_copy_document_reports_a_failure_status() {
+    let window_id = WindowId::dummy();
+    let document = ImageDocument::new(sample_image());
+    let clipboard = FailingImageClipboard;
+    let sender = RecordingSender::default();
+
+    execute_copy_document(window_id, &document, &clipboard, &sender);
+
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::CopyFinished {
+            window_id: event_window,
+            message,
+            is_error,
+        } => {
+            assert_eq!(*event_window, window_id);
+            assert!(*is_error);
+            assert!(
+                message.contains("the pasteboard is locked"),
+                "the failure must carry the detail: {message}"
+            );
+        }
+        other => panic!("expected a copy result, got {other:?}"),
+    }
+}
+
+/// Clipboard that fails to store an image.
+struct FailingImageClipboard;
+
+impl ClipboardBackend for FailingImageClipboard {
+    fn read_image(&self) -> Result<Option<RgbaImage>, ClipboardError> {
+        Ok(None)
+    }
+
+    fn write_image(&self, _image: &RgbaImage) -> Result<(), ClipboardError> {
+        Err(ClipboardError::Backend(
+            "the pasteboard is locked".to_string(),
+        ))
+    }
+
+    fn write_text(&self, _text: &str) -> Result<(), ClipboardError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn test_snapshot_for_export_copies_base_image_and_annotations_independently() {
+    let mut document = ImageDocument::new(RgbaImage::from_pixel(6, 4, Rgba([10, 20, 30, 255])));
+    document
+        .apply(EditCommand::AddAnnotation(Annotation::Text {
+            position: [1.0, 1.0],
+            content: "original".to_string(),
+            color: [0, 0, 0, 255],
+            font_size: 12.0,
+            rotation_radians: 0.0,
+        }))
+        .expect("the annotation is added");
+
+    let snapshot = snapshot_for_export(&document);
+    assert_eq!(snapshot.base_image, document.base_image);
+    assert_eq!(snapshot.annotations, document.annotations);
+    assert_ne!(
+        snapshot.base_image.as_raw().as_ptr(),
+        document.base_image.as_raw().as_ptr(),
+        "the snapshot must own its pixel buffer"
+    );
+
+    document
+        .base_image
+        .put_pixel(0, 0, Rgba([255, 255, 255, 255]));
+    document.annotations.clear();
+    assert_eq!(snapshot.base_image.get_pixel(0, 0).0, [10, 20, 30, 255]);
+    assert_eq!(snapshot.annotations.len(), 1);
+}
+
+#[test]
+fn test_permission_denial_reports_without_requesting_access() {
+    let sender = RecordingSender::default();
+    let notifier = MockNotifier::new();
+    let capture = MockCapture::new(Reply::PermissionDenied, Reply::PermissionDenied);
+
+    execute_capture(CaptureKind::Area, &capture, &notifier, &sender);
+
+    assert!(
+        matches!(
+            sender.take().as_slice(),
+            [AppEvent::CaptureFinished(CaptureResult::PermissionDenied)]
+        ),
+        "a denied capture must reach the event loop"
+    );
+    assert_eq!(
+        capture.request_count(),
+        0,
+        "a denied capture must not request access"
+    );
+}
+
+#[test]
+fn test_snapshot_for_export_keeps_the_frozen_ink_layer() {
+    use minisnap_core::document::CropRect;
+
+    let mut document =
+        ImageDocument::new(RgbaImage::from_pixel(100, 80, Rgba([255, 255, 255, 255])));
+    document
+        .apply(minisnap_core::document::EditCommand::AddAnnotation(
+            Annotation::Arrow {
+                start: [10.0, 40.0],
+                end: [70.0, 40.0],
+                color: [229, 57, 53, 255],
+                stroke_width: 8.0,
+            },
+        ))
+        .expect("the arrow is added");
+    document
+        .apply(minisnap_core::document::EditCommand::Crop(CropRect {
+            x: 20,
+            y: 20,
+            width: 40,
+            height: 40,
+        }))
+        .expect("the crop freezes the arrow");
+    assert!(document.frozen_ink.is_some());
+
+    let snapshot = snapshot_for_export(&document);
+    assert_eq!(snapshot.frozen_ink, document.frozen_ink);
+    assert!(
+        !snapshot.can_undo(),
+        "the worker snapshot carries no editor history"
+    );
+    assert_eq!(
+        flatten_document(&snapshot).expect("flattening the snapshot succeeds"),
+        flatten_document(&document).expect("flattening the document succeeds")
+    );
+}
