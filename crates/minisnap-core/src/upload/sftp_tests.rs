@@ -4,7 +4,8 @@ use crate::upload::known_hosts::{
     HostKeyDecision, HostKeyPrompter, HostKeyStatus, KnownHostsStore,
 };
 use russh::keys::PrivateKey;
-use russh::keys::ssh_key::rand_core::OsRng;
+use russh::keys::key::safe_rng;
+use russh::keys::ssh_key::certificate::{Builder, CertType};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -71,7 +72,7 @@ fn valid_config() -> SftpConfig {
 }
 
 fn sample_key() -> russh::keys::PublicKey {
-    PrivateKey::random(&mut OsRng, russh::keys::Algorithm::Ed25519)
+    PrivateKey::random(&mut safe_rng(), russh::keys::Algorithm::Ed25519)
         .expect("a key is generated")
         .public_key()
         .clone()
@@ -315,6 +316,98 @@ fn test_verify_server_key_handles_matched_unknown_and_mismatch_with_mock_prompte
         );
         let _ = std::fs::remove_dir_all(&dir);
     });
+}
+
+#[test]
+fn test_sftp_client_config_keeps_sha1_macs_as_fallbacks() {
+    use russh::mac::{HMAC_SHA1, HMAC_SHA1_ETM};
+
+    let defaults = russh::client::Config::default().preferred.mac;
+    let config = sftp_client_config();
+    let macs = config.preferred.mac.as_ref();
+
+    assert_eq!(&macs[..defaults.len()], defaults.as_ref());
+    assert_eq!(&macs[defaults.len()..], [HMAC_SHA1_ETM, HMAC_SHA1]);
+}
+
+fn sample_host_certificate(principal: &str) -> russh::keys::Certificate {
+    let ca = PrivateKey::random(&mut safe_rng(), russh::keys::Algorithm::Ed25519)
+        .expect("a CA key is generated");
+    let mut builder = Builder::new_with_random_nonce(&mut safe_rng(), sample_key(), 0, u64::MAX)
+        .expect("the certificate builder accepts the host key");
+    builder
+        .cert_type(CertType::Host)
+        .expect("the certificate type is set")
+        .valid_principal(principal)
+        .expect("the host is a valid principal");
+    builder.sign(&ca).expect("the host certificate is signed")
+}
+
+#[test]
+fn test_plain_agent_keys_skips_certificates_and_keeps_key_order() {
+    let first = sample_key();
+    let second = sample_key();
+    let identities = vec![
+        AgentIdentity::PublicKey {
+            key: first.clone(),
+            comment: "first".to_string(),
+        },
+        AgentIdentity::Certificate {
+            certificate: sample_host_certificate("example.com"),
+            comment: "certificate".to_string(),
+        },
+        AgentIdentity::PublicKey {
+            key: second.clone(),
+            comment: "second".to_string(),
+        },
+    ];
+
+    let keys = plain_agent_keys(identities).expect("plain keys are kept");
+
+    assert_eq!(keys, vec![first, second]);
+}
+
+#[test]
+fn test_plain_agent_keys_reports_certificate_only_agent_locally() {
+    let identities = vec![AgentIdentity::Certificate {
+        certificate: sample_host_certificate("example.com"),
+        comment: "certificate".to_string(),
+    }];
+
+    let err = plain_agent_keys(identities).expect_err("a certificate-only agent is refused");
+
+    assert!(matches!(err, UploadError::Auth(message) if message.contains("only certificates")));
+}
+
+#[test]
+fn test_plain_agent_keys_reports_empty_agent() {
+    let err = plain_agent_keys(Vec::new()).expect_err("an empty agent is refused");
+
+    assert!(matches!(err, UploadError::Auth(message) if message.contains("no identities")));
+}
+
+#[tokio::test]
+async fn test_check_server_key_rejects_host_certificate_without_prompting() {
+    let config = valid_config();
+    let certificate = sample_host_certificate(&config.host);
+
+    let dir = unique_temp_dir("host-certificate");
+    let known_hosts_path = dir.join("known_hosts");
+    let prompter = Arc::new(RecordingPrompter::new(HostKeyDecision::TrustAndSave));
+    let mut handler = SftpClientHandler {
+        known_hosts: KnownHostsStore::new(known_hosts_path.clone()),
+        prompter: prompter.clone(),
+        host: config.host,
+        port: config.port,
+        prompt_active: tokio::sync::watch::channel(false).0,
+    };
+
+    let result = russh::client::Handler::check_server_key(&mut handler, &certificate.into()).await;
+
+    assert!(matches!(result, Err(HandlerError::HostKey(_))));
+    assert!(prompter.seen().is_empty());
+    assert!(!known_hosts_path.exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -576,10 +669,12 @@ impl russh::server::Handler for UploadOnlySsh {
     async fn channel_open_session(
         &mut self,
         channel: russh::Channel<russh::server::Msg>,
+        reply: russh::server::ChannelOpenHandle,
         _session: &mut russh::server::Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         self.channels.insert(channel.id(), channel);
-        Ok(true)
+        reply.accept().await;
+        Ok(())
     }
 
     async fn subsystem_request(
@@ -619,7 +714,7 @@ async fn start_upload_only_server() -> (u16, UploadOnlyServer) {
     let config = Arc::new(russh::server::Config {
         auth_rejection_time: std::time::Duration::ZERO,
         keys: vec![
-            PrivateKey::random(&mut OsRng, russh::keys::Algorithm::Ed25519)
+            PrivateKey::random(&mut safe_rng(), russh::keys::Algorithm::Ed25519)
                 .expect("a host key is generated"),
         ],
         ..Default::default()
