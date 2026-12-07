@@ -186,7 +186,7 @@ fn test_execute_clipboard_open_refuses_a_zero_side_image() {
 }
 
 #[test]
-fn test_copy_document_flattens_annotations_and_writes_clipboard_image() {
+fn test_execute_copy_document_flattens_annotations_and_writes_clipboard_image() {
     let mut document =
         ImageDocument::new(RgbaImage::from_pixel(120, 80, Rgba([255, 255, 255, 255])));
     document
@@ -199,9 +199,26 @@ fn test_copy_document_flattens_annotations_and_writes_clipboard_image() {
         .expect("the arrow is added");
 
     let clipboard = MockClipboard::new();
+    let sender = RecordingSender::default();
 
-    copy_document(&document, &clipboard).expect("copying succeeds");
+    execute_copy_document(
+        WindowId::dummy(),
+        CopySequence::FIRST,
+        &CopyOrder::new(),
+        &document,
+        &clipboard,
+        &sender,
+    );
 
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::CopyFinished {
+            outcome: CopyOutcome::Copied,
+            ..
+        } => {}
+        other => panic!("expected a copied image, got {other:?}"),
+    }
     let written = clipboard
         .read_image()
         .expect("reading the mock clipboard succeeds")
@@ -219,21 +236,30 @@ fn test_execute_copy_document_reports_copied_image() {
     let window_id = WindowId::dummy();
     let document = ImageDocument::new(sample_image());
     let clipboard = MockClipboard::new();
+    let order = CopyOrder::new();
     let sender = RecordingSender::default();
 
-    execute_copy_document(window_id, &document, &clipboard, &sender);
+    execute_copy_document(
+        window_id,
+        CopySequence::FIRST,
+        &order,
+        &document,
+        &clipboard,
+        &sender,
+    );
 
     let events = sender.take();
     assert_eq!(events.len(), 1);
     match &events[0] {
         AppEvent::CopyFinished {
             window_id: event_window,
-            message,
-            is_error,
+            outcome,
         } => {
             assert_eq!(*event_window, window_id);
-            assert_eq!(message, "Image copied to the clipboard");
-            assert!(!is_error);
+            assert!(
+                matches!(outcome, CopyOutcome::Copied),
+                "the first copy must report that it reached the clipboard"
+            );
         }
         other => panic!("expected a copy result, got {other:?}"),
     }
@@ -249,27 +275,106 @@ fn test_execute_copy_document_reports_a_failure_status() {
     let window_id = WindowId::dummy();
     let document = ImageDocument::new(sample_image());
     let clipboard = FailingImageClipboard;
+    let order = CopyOrder::new();
     let sender = RecordingSender::default();
 
-    execute_copy_document(window_id, &document, &clipboard, &sender);
+    execute_copy_document(
+        window_id,
+        CopySequence::FIRST,
+        &order,
+        &document,
+        &clipboard,
+        &sender,
+    );
 
     let events = sender.take();
     assert_eq!(events.len(), 1);
     match &events[0] {
         AppEvent::CopyFinished {
             window_id: event_window,
-            message,
-            is_error,
+            outcome: CopyOutcome::Failed(message),
         } => {
             assert_eq!(*event_window, window_id);
-            assert!(*is_error);
             assert!(
                 message.contains("the pasteboard is locked"),
                 "the failure must carry the detail: {message}"
             );
         }
+        other => panic!("expected a failed copy result, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_execute_copy_document_supersedes_an_older_copy_that_flattens_last() {
+    let document = ImageDocument::new(sample_image());
+    let clipboard = MockClipboard::new();
+    let order = CopyOrder::new();
+    let newer = CopySequence::FIRST.next();
+    order
+        .take_turn(newer, || ())
+        .expect("the newer copy takes its turn");
+    let sender = RecordingSender::default();
+
+    execute_copy_document(
+        WindowId::dummy(),
+        CopySequence::FIRST,
+        &order,
+        &document,
+        &clipboard,
+        &sender,
+    );
+
+    match &sender.take()[0] {
+        AppEvent::CopyFinished { outcome, .. } => {
+            assert!(
+                matches!(outcome, CopyOutcome::Superseded),
+                "an older copy must report that a newer one went first"
+            );
+        }
         other => panic!("expected a copy result, got {other:?}"),
     }
+    assert!(
+        clipboard
+            .read_image()
+            .expect("reading the mock clipboard succeeds")
+            .is_none(),
+        "a superseded copy must leave the clipboard untouched"
+    );
+}
+
+#[test]
+fn test_execute_copy_document_lets_a_newer_copy_overwrite_an_older_turn() {
+    let document = ImageDocument::new(sample_image());
+    let clipboard = MockClipboard::new();
+    let order = CopyOrder::new();
+    order
+        .take_turn(CopySequence::FIRST, || ())
+        .expect("the older copy takes its turn");
+    let sender = RecordingSender::default();
+
+    execute_copy_document(
+        WindowId::dummy(),
+        CopySequence::FIRST.next(),
+        &order,
+        &document,
+        &clipboard,
+        &sender,
+    );
+
+    match &sender.take()[0] {
+        AppEvent::CopyFinished { outcome, .. } => {
+            assert!(
+                matches!(outcome, CopyOutcome::Copied),
+                "a newer copy must write even though an older one went first"
+            );
+        }
+        other => panic!("expected a copy result, got {other:?}"),
+    }
+    let written = clipboard
+        .read_image()
+        .expect("reading the mock clipboard succeeds")
+        .expect("the clipboard holds the newer copy");
+    assert_eq!(written.dimensions(), (3, 2));
 }
 
 /// Clipboard that fails to store an image.

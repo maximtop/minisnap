@@ -578,11 +578,8 @@ fn draw_general_tab(ui: &mut egui::Ui, state: &mut PrefsState) {
             crate::widget_record::record_widget("copy_on_capture_switch", &response);
             let muted = crate::theme::tokens(ui.ctx()).muted;
             ui.add(
-                egui::Label::new(
-                    egui::RichText::new("Copy each new screenshot to the clipboard as captured")
-                        .color(muted),
-                )
-                .selectable(false),
+                egui::Label::new(egui::RichText::new("Copy to the clipboard").color(muted))
+                    .selectable(false),
             );
         });
         crate::widget_record::record_widget("copy_on_capture_label", &label);

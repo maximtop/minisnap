@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use minisnap_core::config::{AppConfig, ToolDefaults};
 use minisnap_core::document::ImageDocument;
 use minisnap_core::filename::FileExtension;
@@ -77,9 +79,10 @@ impl AppState {
     /// Reopen the last closed editor's document through the shared open path.
     pub(super) fn open_last_image(&mut self, event_loop: &ActiveEventLoop) {
         let mut last_image = std::mem::take(&mut self.last_image);
-        last_image.reopen(|document| match self.open_editor(event_loop, document) {
-            Ok(_) => None,
-            Err(document) => Some(*document),
+        last_image.reopen(|document| {
+            self.open_editor(event_loop, document)
+                .err()
+                .map(|document| *document)
         });
         self.last_image = last_image;
         self.sync_open_last_image_item();
@@ -164,11 +167,18 @@ impl AppState {
     }
 
     /// Copy a window's current document to the clipboard.
+    ///
+    /// The copy takes the next number so a slow one never overwrites a newer
+    /// copy that already reached the pasteboard.
     pub(super) fn start_document_copy(&mut self, window_id: WindowId) {
         if let Some(document) = self.window_host.document_for(window_id) {
+            let sequence = self.copy_sequence;
+            self.copy_sequence = sequence.next();
             self.busy.start_copy();
             runtime::spawn_copy_document(
                 window_id,
+                sequence,
+                Arc::clone(&self.copy_order),
                 runtime::snapshot_for_export(document),
                 self.clipboard.clone(),
                 self.proxy.clone(),

@@ -490,7 +490,9 @@ minisnap is a long-lived menu bar process. Design for that:
   `EditorState::begin_upload` and `EditorState::finish_upload`, and the notice
   only through `EditorState::set_status`. A copy that
   `AppConfig::copy_on_capture` starts after a capture opens its editor
-  (`start_document_copy`) reuses the Copy notice.
+  (`start_document_copy`) reuses the Copy notice. Every copy takes a
+  `CopySequence` on the main thread and writes through `CopyOrder`, so a slow
+  copy never overwrites a newer one.
 - The result window mirrors those slots with an export job (`ClipJob`), an
   upload status, and a notice (`ClipState::visible_status`). An export copies
   its `ExportKey` into the job, a progress or completion reply applies only
