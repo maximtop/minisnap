@@ -32,6 +32,7 @@ use crate::recording_panel_ui::RECORDING_PANEL_SIZE;
 use crate::recording_state::DisplayFrame;
 use crate::selection_ui::SelectionState;
 use crate::theme;
+use crate::update_state::{InstallContext, UpdateRow};
 
 /// Counter behind every result window, so an async reply from a closed clip
 /// cannot touch a later window that reused its `WindowId`.
@@ -54,6 +55,26 @@ pub fn counts_for_dock(content: &WindowContent) -> bool {
 /// back until its result window opens or the flow returns to idle.
 pub fn counts_for_update(content: &WindowContent) -> bool {
     !matches!(content, WindowContent::RecordingPanel(_))
+}
+
+/// Count what closing would lose, ignoring the recording panel.
+///
+/// The recording panel does not count: the recording itself holds the update
+/// back until its result window opens or the flow returns to idle.
+fn summarize_contents<'a>(contents: impl Iterator<Item = &'a WindowContent>) -> InstallContext {
+    let mut context = InstallContext::default();
+    for content in contents {
+        match content {
+            WindowContent::Editor(_) => context.editors += 1,
+            WindowContent::Clip(_) => context.clips += 1,
+            WindowContent::Preferences(state) => {
+                context.preferences_unsaved |= state.has_unsaved_changes();
+            }
+            WindowContent::RecordingPanel(_) => {}
+            _ => context.other_windows += 1,
+        }
+    }
+    context
 }
 
 /// Show shortcut conflicts in the Preferences window.
@@ -681,6 +702,17 @@ impl WindowHost {
         }
     }
 
+    /// Show the current update state in the Preferences window.
+    pub fn set_update_row(&mut self, row: UpdateRow) {
+        let changed = match self.prefs_state_mut() {
+            Some(state) => state.set_update_row(row),
+            None => false,
+        };
+        if changed {
+            self.request_prefs_redraw();
+        }
+    }
+
     /// Show shortcut conflicts in the Preferences window.
     pub fn update_hotkey_warnings(&mut self, warnings: Vec<String>) {
         if let Some(window_id) = self.prefs_window_id {
@@ -780,6 +812,16 @@ impl WindowHost {
 
     pub fn window_count(&self) -> usize {
         self.windows.len()
+    }
+
+    /// Identities of every open window.
+    pub fn window_ids(&self) -> Vec<WindowId> {
+        self.windows.keys().copied().collect()
+    }
+
+    /// What closing every window for an install would lose.
+    pub fn update_window_summary(&self) -> InstallContext {
+        summarize_contents(self.windows.values().map(|managed| &managed.content))
     }
 
     /// Number of windows that should put the app in the Dock.

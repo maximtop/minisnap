@@ -897,6 +897,28 @@ fn test_reload_from_config_and_secrets_replaces_draft_and_clears_error() {
 }
 
 #[test]
+fn test_reload_preserves_the_software_update_row() {
+    let secrets = MemorySecretStore::new();
+    let mut state = empty_state();
+    let row = crate::update_state::UpdateRow::Ready("0.2.0".to_string());
+    assert!(
+        state.set_update_row(row.clone()),
+        "a new row changes the state"
+    );
+    assert!(
+        !state.set_update_row(row.clone()),
+        "the same row changes nothing"
+    );
+
+    state.reload_from_config_and_secrets(&AppConfig::default(), &secrets);
+
+    assert_eq!(
+        state.update_row, row,
+        "a reload must keep the row the app loop pushed"
+    );
+}
+
+#[test]
 fn test_reload_from_config_and_secrets_keeps_unreadable_secret_protection() {
     let dir = unique_temp_dir("reload-locked");
     let config_path = dir.join("config.toml");

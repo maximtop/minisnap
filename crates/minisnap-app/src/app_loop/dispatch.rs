@@ -117,7 +117,7 @@ impl ApplicationHandler<AppEvent> for AppState {
                 );
             }
             AppEvent::Menu(MenuAction::OpenLastImage) => self.open_last_image(event_loop),
-            AppEvent::Menu(MenuAction::CheckForUpdates) => self.start_update_check(true),
+            AppEvent::Menu(MenuAction::CheckForUpdates) => self.handle_update_menu(),
             AppEvent::Menu(MenuAction::Preferences) => self.open_preferences(event_loop),
             AppEvent::Menu(MenuAction::Quit) => {
                 self.begin_quit(event_loop);
@@ -362,7 +362,9 @@ impl ApplicationHandler<AppEvent> for AppState {
             AppEvent::UpdateInitialized(result) => {
                 self.handle_update_initialized(result);
             }
-            AppEvent::UpdateCheckDue => self.start_update_check(false),
+            AppEvent::UpdateCheckDue => {
+                self.start_update_check(crate::update_state::CheckOrigin::Automatic)
+            }
             AppEvent::UpdateChecked { id, result } => self.handle_update_checked(id, result),
             AppEvent::UpdateReady { id, result } => {
                 self.handle_update_ready(id, result);
@@ -377,6 +379,7 @@ impl ApplicationHandler<AppEvent> for AppState {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.sync_update_ui();
         match self
             .window_host
             .request_due_repaints(std::time::Instant::now())

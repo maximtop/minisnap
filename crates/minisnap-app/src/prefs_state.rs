@@ -16,6 +16,7 @@ use minisnap_core::upload::{HostKeyDecision, HostKeyStatus};
 
 use crate::events::ShortcutKind;
 use crate::hotkeys::{parse_hotkey, shortcut_keycaps};
+use crate::update_state::UpdateRow;
 
 /// Tabs offered by the Preferences window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,6 +104,8 @@ pub struct PrefsState {
     pub update_channel: Option<UpdateChannel>,
     /// Read-only label text for the running build, set when Preferences opens.
     pub running_version: String,
+    /// State of the **Software update** row, pushed from the app loop.
+    pub update_row: UpdateRow,
     /// Read-only channel the running build and configuration resolve to.
     pub effective_update_channel: UpdateChannel,
     /// Releases endpoint loaded from `config.toml` and preserved on save.
@@ -276,6 +279,7 @@ impl PrefsState {
             copy_on_capture: config.copy_on_capture,
             update_channel: config.update_channel,
             running_version: String::new(),
+            update_row: UpdateRow::default(),
             effective_update_channel: effective_channel,
             update_feed_url: config.update_feed_url.clone(),
             onboarding_stage: config.onboarding_stage,
@@ -360,6 +364,15 @@ impl PrefsState {
     /// Keep the current editor defaults for the next Preferences save.
     pub(crate) fn set_tool_defaults(&mut self, defaults: ToolDefaults) {
         self.tool_defaults = defaults;
+    }
+
+    /// Replace the **Software update** row and report whether it changed.
+    pub(crate) fn set_update_row(&mut self, row: UpdateRow) -> bool {
+        if self.update_row == row {
+            return false;
+        }
+        self.update_row = row;
+        true
     }
 
     /// Validate the fields and build the configuration to persist.
@@ -488,6 +501,7 @@ impl PrefsState {
             reloaded.gdrive_auth_in_progress = self.gdrive_auth_in_progress;
         }
         reloaded.running_version = self.running_version.clone();
+        reloaded.update_row = self.update_row.clone();
         *self = reloaded;
 
         self.status_banner = match &self.status_banner {

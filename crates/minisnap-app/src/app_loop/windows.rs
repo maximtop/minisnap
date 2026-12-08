@@ -151,9 +151,12 @@ impl AppState {
         }
     }
 
-    /// Close a window, drop the Dock icon when it was the last one, and install
-    /// a waiting update once the app becomes idle.
-    pub(super) fn close_window(&mut self, window_id: WindowId) {
+    /// Close a window without a prompt, drop the Dock icon when it was the
+    /// last one, and keep an editor document for **Open Last Image**.
+    ///
+    /// A running export keeps going; its result is dropped when the window is
+    /// already gone.
+    pub(super) fn close_window_now(&mut self, window_id: WindowId) {
         let editor = self.window_host.close_window(window_id);
         self.sync_dock_icon();
         if let Some((document, changes)) = editor {
@@ -163,6 +166,11 @@ impl AppState {
             self.persist_editor_window_frame();
             self.persist_tool_defaults();
         }
+    }
+
+    /// Close a window and install a waiting update once the app becomes idle.
+    pub(super) fn close_window(&mut self, window_id: WindowId) {
+        self.close_window_now(window_id);
         self.maybe_install_update();
     }
 

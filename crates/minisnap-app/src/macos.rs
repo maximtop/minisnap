@@ -21,6 +21,7 @@ use winit::window::Window;
 
 use crate::events::{MenuAction, ShortcutKind};
 use crate::hotkeys::parse_hotkey;
+use crate::update_state::update_menu_label;
 use crate::{theme, traffic_lights};
 
 /// Deep link that opens the Screen Recording pane of System Settings.
@@ -611,13 +612,27 @@ pub struct TrayController {
     record_fullscreen_item: MenuItem,
     stop_recording_item: MenuItem,
     open_last_image_item: MenuItem,
+    check_for_updates_item: MenuItem,
     recording: bool,
+    update_ready: bool,
 }
 
 impl TrayController {
     /// Reflect whether there is an editor document to reopen.
     pub fn set_open_last_image_enabled(&self, enabled: bool) {
         self.open_last_image_item.set_enabled(enabled);
+    }
+
+    /// Retitle the update item while a verified update waits.
+    ///
+    /// Calling this with the current state changes nothing.
+    pub fn set_update_ready(&mut self, ready: bool) {
+        if self.update_ready == ready {
+            return;
+        }
+        self.update_ready = ready;
+        self.check_for_updates_item
+            .set_text(update_menu_label(ready));
     }
 
     /// Reflect the configured shortcuts in the menu bar.
@@ -819,7 +834,9 @@ pub fn create_tray_icon(hotkeys: &HotkeyConfig, ids: &MenuIds) -> Result<TrayCon
         record_fullscreen_item: record_fullscreen,
         stop_recording_item: stop_recording,
         open_last_image_item: open_last_image,
+        check_for_updates_item: check_for_updates,
         recording: false,
+        update_ready: false,
     })
 }
 

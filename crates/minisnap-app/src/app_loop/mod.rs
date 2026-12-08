@@ -59,8 +59,8 @@ fn empty_hotkey_bindings() -> HotkeyBindings {
 }
 
 /// Whether minisnap is handing off to a detached helper.
-fn handing_off(helper_starting: bool, relaunch_in_flight: bool) -> bool {
-    helper_starting || relaunch_in_flight
+fn handing_off(helper_starting: bool, relaunch_in_flight: bool, installing: bool) -> bool {
+    helper_starting || relaunch_in_flight || installing
 }
 
 /// Accessory application state driven by the winit event loop.
@@ -307,7 +307,11 @@ impl AppState {
 
     /// Whether minisnap is handing off to a detached helper.
     fn is_handing_off(&self) -> bool {
-        handing_off(self.update.helper_starting, self.relaunch_in_flight)
+        handing_off(
+            self.update.helper_starting,
+            self.relaunch_in_flight,
+            self.update.installing,
+        )
     }
 
     fn request_capture(&mut self, kind: CaptureKind) {

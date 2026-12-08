@@ -539,6 +539,21 @@ minisnap is a long-lived menu bar process. Design for that:
   after busy work finishes. Recheck once after the whole batch of effects of a
   recording transition, never between effects, so the handoff from recording
   to result has no idle gap.
+  A manual check from the tray installs without a dialog when nothing is lost.
+  Otherwise a native alert titled `minisnap {version} is ready` lists the
+  images, result windows, and unsaved Preferences changes that close, and,
+  when work runs, says that minisnap relaunches when the current work
+  finishes; it offers **Install Now** and **Later**. While a recording runs the
+  alert offers only **Later** and says the update installs once minisnap is
+  idle. **Install Now** sets `installing`, closes every window through
+  `close_window_now` (no discard prompt; keeps the last document and tool
+  defaults), and waits for busy work like the idle gate. `installing` is the
+  third handoff cause beside `helper_starting` and `relaunch_in_flight`, so it
+  blocks new windows and work; Quit abandons it. While a verified update is
+  pending the tray item reads **Install Update...** and opens the same alert.
+  A check started in Preferences reports only in the **Software update** row on
+  the General tab, which offers **Check for Updates** or **Install and
+  Relaunch**.
   Spawn the detached helper before `event_loop.exit()`, defer new windows
   while it starts, and quit only after it is running. Captures, recordings,
   Preferences, and clipboard reads drop the request while the helper starts.
