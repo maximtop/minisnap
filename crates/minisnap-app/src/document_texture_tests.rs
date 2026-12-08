@@ -127,7 +127,7 @@ fn test_texture_source_includes_the_frozen_ink_layer() {
     let source = TextureSource {
         layers: document.layers.clone(),
         canvas_size: document.canvas_size,
-        frozen_ink: document.frozen_ink.clone(),
+        frozen_ink: document.frozen_ink.as_ref().map(|ink| (**ink).clone()),
         effects: Vec::new(),
     };
     assert_eq!(

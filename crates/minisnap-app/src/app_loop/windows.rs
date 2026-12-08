@@ -180,9 +180,13 @@ impl AppState {
             tracing::debug!("the clipboard paste is deferred while the app hands off");
             return;
         }
+        let Some(instance_id) = self.window_host.editor_instance_id(window_id) else {
+            return;
+        };
         self.busy.start_clipboard_read();
         runtime::spawn_clipboard_paste(
             window_id,
+            instance_id,
             self.clipboard.clone(),
             self.notifier.clone(),
             self.proxy.clone(),

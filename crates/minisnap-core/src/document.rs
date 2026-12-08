@@ -365,7 +365,7 @@ enum UndoSnapshot {
         layers: Vec<ImageLayer>,
         canvas_size: [u32; 2],
         undo_offset: [i32; 2],
-        frozen_ink: Option<RgbaImage>,
+        frozen_ink: Option<Arc<RgbaImage>>,
         annotations: Vec<Annotation>,
         refit: bool,
     },
@@ -415,7 +415,7 @@ pub struct ImageDocument {
     ///
     /// The layer is canvas-sized and transparent outside the frozen ink, so the
     /// screenshot can carry pixel effects without blurring that ink.
-    pub frozen_ink: Option<RgbaImage>,
+    pub frozen_ink: Option<Arc<RgbaImage>>,
     pub annotations: Vec<Annotation>,
     undo_stack: Vec<UndoSnapshot>,
     redo_stack: Vec<UndoSnapshot>,
@@ -679,7 +679,7 @@ impl ImageDocument {
                             self.frozen_ink = self
                                 .frozen_ink
                                 .take()
-                                .map(|layer| place_on_canvas(&layer, new, delta));
+                                .map(|layer| Arc::new(place_on_canvas(&layer, new, delta)));
                             self.canvas_size = new;
                             self.annotations.push(annotation);
                             shift_annotations(
@@ -730,7 +730,7 @@ impl ImageDocument {
                         .filter(|layer| layer.visible)
                         .map(|layer| layer.rect)
                         .chain(std::iter::once(rect)),
-                    self.frozen_ink.as_ref(),
+                    self.frozen_ink.as_deref(),
                     &self.annotations,
                 )?;
                 let (new_size, delta) = canvas_for_bounds(bounds)?;
@@ -764,7 +764,7 @@ impl ImageDocument {
                         .iter()
                         .filter(|layer| layer.visible)
                         .map(|layer| if layer.id == id { rect } else { layer.rect }),
-                    self.frozen_ink.as_ref(),
+                    self.frozen_ink.as_deref(),
                     &self.annotations,
                 )?;
                 let (new_size, delta) = canvas_for_bounds(bounds)?;
@@ -799,7 +799,7 @@ impl ImageDocument {
                             }
                         })
                         .map(|layer| layer.rect),
-                    self.frozen_ink.as_ref(),
+                    self.frozen_ink.as_deref(),
                     &self.annotations,
                 )?;
                 let (new_size, delta) = canvas_for_bounds(bounds)?;
@@ -839,7 +839,7 @@ impl ImageDocument {
                         .iter()
                         .filter(|layer| layer.id != id && layer.visible)
                         .map(|layer| layer.rect),
-                    self.frozen_ink.as_ref(),
+                    self.frozen_ink.as_deref(),
                     &self.annotations,
                 )?;
                 let (new_size, delta) = canvas_for_bounds(bounds)?;
@@ -852,10 +852,19 @@ impl ImageDocument {
             EditCommand::Crop(rect) => {
                 let (x, y, width, height) = self.clamped_crop(rect)?;
                 let crop = self.plan_crop(x, y, width, height)?;
-                let composed = crate::render::compose_layers(&self.layers, self.canvas_size);
+                // A single native layer already is the canvas, so crop its
+                // buffer directly instead of cloning it through composition.
+                let composed_storage;
+                let composed: &RgbaImage = if let Some(layer) = self.native_single_layer() {
+                    layer.pixels.as_ref()
+                } else {
+                    composed_storage =
+                        crate::render::compose_layers(&self.layers, self.canvas_size);
+                    &composed_storage
+                };
 
                 let mut cropped_base = if crop.blur_prefix.is_empty() {
-                    imageops::crop_imm(&composed, x, y, width, height).to_image()
+                    imageops::crop_imm(composed, x, y, width, height).to_image()
                 } else {
                     // The blur prefix runs on the screenshot before the crop, so
                     // its kernel keeps the neighbourhood outside the new edge.
@@ -872,7 +881,7 @@ impl ImageDocument {
                         .min(self.height())
                         .saturating_sub(source_y);
                     let sub_image = imageops::crop_imm(
-                        &composed,
+                        composed,
                         source_x,
                         source_y,
                         source_width,
@@ -889,18 +898,21 @@ impl ImageDocument {
                     crate::effects::dim_image(&mut cropped_base);
                 }
 
-                let mut frozen = self
-                    .frozen_ink
-                    .as_ref()
-                    .map(|layer| imageops::crop_imm(layer, x, y, width, height).to_image());
+                let mut frozen = self.frozen_ink.as_deref().map(|layer| {
+                    Arc::new(imageops::crop_imm(layer, x, y, width, height).to_image())
+                });
                 if !crop.baked_ink.is_empty() {
                     let mut baked = crop.baked_ink;
                     shift_annotations(&mut baked, -(x as f32), -(y as f32));
                     let layer = bake_ink_layer(&baked, width, height)
                         .map_err(|err| DocumentError::RenderAnnotations(err.to_string()))?;
                     match frozen.as_mut() {
-                        Some(base) => crate::effects::composite_over(base, &layer),
-                        None => frozen = Some(layer),
+                        Some(base) => {
+                            let mut composed = (**base).clone();
+                            crate::effects::composite_over(&mut composed, &layer);
+                            *base = Arc::new(composed);
+                        }
+                        None => frozen = Some(Arc::new(layer)),
                     }
                 }
 
@@ -936,7 +948,8 @@ impl ImageDocument {
                 }
                 self.canvas_size = [spec.width, spec.height];
                 if let Some(frozen) = self.frozen_ink.as_ref() {
-                    self.frozen_ink = Some(resample_image(frozen, spec.width, spec.height));
+                    self.frozen_ink =
+                        Some(Arc::new(resample_image(frozen, spec.width, spec.height)));
                 }
                 scale_annotations(&mut self.annotations, scale_x, scale_y);
                 true
@@ -962,7 +975,7 @@ impl ImageDocument {
         self.frozen_ink = self
             .frozen_ink
             .take()
-            .map(|layer| place_on_canvas(&layer, new_size, delta));
+            .map(|layer| Arc::new(place_on_canvas(&layer, new_size, delta)));
         self.canvas_size = new_size;
     }
 
@@ -1033,6 +1046,17 @@ impl ImageDocument {
                 };
                 (current, step)
             }
+        }
+    }
+
+    /// The visible layer when it alone fills the canvas at native resolution.
+    fn native_single_layer(&self) -> Option<&ImageLayer> {
+        let mut visible = self.layers.iter().filter(|layer| layer.visible);
+        match (visible.next(), visible.next()) {
+            (Some(layer), None) if crate::render::layer_fills_canvas(layer, self.canvas_size) => {
+                Some(layer)
+            }
+            _ => None,
         }
     }
 

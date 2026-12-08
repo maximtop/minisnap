@@ -133,6 +133,12 @@ pub(super) fn handle_shortcuts(
         state.set_status(err.to_string(), true);
     }
 
+    if !super::editor_text_field_has_focus(ctx)
+        && ctx.input(|input| is_shortcut(input, egui::Key::V, true, false))
+    {
+        *action = EditorAction::PasteFromClipboard;
+    }
+
     if ctx.wants_keyboard_input() {
         return;
     }
@@ -189,10 +195,6 @@ pub(super) fn handle_shortcuts(
         && let Err(err) = state.confirm_crop()
     {
         state.set_status(err.to_string(), true);
-    }
-
-    if ctx.input(|input| is_shortcut(input, egui::Key::V, true, false)) {
-        *action = EditorAction::PasteFromClipboard;
     }
 
     let drawing = state.holds_live_canvas_gesture();

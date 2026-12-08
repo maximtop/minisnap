@@ -595,7 +595,22 @@ fn handle_select_press(
     }
 
     let tolerance = selection_tolerance(transform);
-    match state.select_for_select_tool(image_point, tolerance, transform.points_per_pixel()) {
+    let inside_image = image_rect_of(transform).contains(pointer);
+    let target =
+        match state.select_for_select_tool(image_point, tolerance, transform.points_per_pixel()) {
+            Some(SelectTarget::Annotation(index, grip)) if inside_image || grip != Grip::Body => {
+                Some(SelectTarget::Annotation(index, grip))
+            }
+            Some(SelectTarget::Annotation(..)) => {
+                // A clipped annotation body in the grey margin has no visible ink,
+                // so fall through to the layers and then to a cleared selection.
+                state
+                    .layer_target_at(image_point, tolerance)
+                    .map(|(id, grip)| SelectTarget::Layer(id, grip))
+            }
+            other => other,
+        };
+    match target {
         Some(SelectTarget::Annotation(index, grip)) => {
             state.selection = Some(SelectedItem::Annotation(index));
             state.begin_annotation_drag(grip, image_point);
@@ -613,8 +628,8 @@ fn handle_select_press(
             state.gestures.set_layer_press([pointer.x, pointer.y]);
             state.gestures.clear_annotation_press();
             state.gestures.clear_shape_press();
-            if ctx.input(|input| !input.pointer.primary_down()) {
-                state.cancel_layer_edit();
+            if let Some((release, _modifiers)) = release_after_press(ctx) {
+                finish_layer_release(ctx, state, transform, release, escape);
             }
         }
         None => {

@@ -5,6 +5,8 @@ use winit::window::WindowId;
 use image::RgbaImage;
 use minisnap_core::document::DocumentError;
 
+use crate::editor_state::EditorInstanceId;
+
 use super::{WindowContent, WindowHost};
 
 /// Stop a Preferences recorder listening as soon as its window loses focus.
@@ -374,7 +376,7 @@ pub(super) fn queue_editor_paste(
     }
     let is_v = matches!(key.logical, Key::Character(text) if text.eq_ignore_ascii_case("v"))
         || matches!(key.physical, PhysicalKey::Code(KeyCode::KeyV));
-    if !is_v || ctx.wants_keyboard_input() {
+    if !is_v || crate::editor_ui::editor_text_field_has_focus(ctx) {
         return false;
     }
 
@@ -437,6 +439,7 @@ impl WindowHost {
     pub fn paste_clipboard_image(
         &mut self,
         window_id: WindowId,
+        instance_id: EditorInstanceId,
         image: RgbaImage,
     ) -> Result<(), DocumentError> {
         let Some(managed) = self.windows.get_mut(&window_id) else {
@@ -445,9 +448,16 @@ impl WindowHost {
         let WindowContent::Editor(state) = &mut managed.content else {
             return Ok(());
         };
-        state.paste_clipboard_image(image)?;
+        if !state.accepts_paste(instance_id) {
+            tracing::debug!(
+                window_id = ?window_id,
+                "a clipboard paste result belongs to a closed editor"
+            );
+            return Ok(());
+        }
+        let result = state.paste_clipboard_image(image);
         managed.window.request_redraw();
-        Ok(())
+        result
     }
 
     /// End a canvas gesture before a modal panel takes the pointer release.

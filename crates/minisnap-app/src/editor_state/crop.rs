@@ -251,10 +251,11 @@ impl EditorState {
             return Ok(false);
         };
 
+        let previous_layers = self.document.layers().len();
         self.document.apply(EditCommand::Crop(rect))?;
         self.clear_pending_effect();
         self.texture_revision += 1;
-        self.sync_layers_panel_open();
+        self.sync_layers_panel_after_layer_count_change(previous_layers);
         Ok(true)
     }
 }

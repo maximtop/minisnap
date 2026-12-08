@@ -16,7 +16,7 @@ use winit::window::WindowId;
 
 use crate::clip_state::ClipJobId;
 use crate::document_texture::TextureJobId;
-use crate::editor_state::{TextureKey, UploadId};
+use crate::editor_state::{EditorInstanceId, TextureKey, UploadId};
 use crate::recording_state::RecordingSessionId;
 
 /// Which capture trigger a hotkey or menu item requests.
@@ -135,6 +135,8 @@ pub enum AppEvent {
     ClipboardPasteFinished {
         /// Editor window that asked for the paste.
         window_id: WindowId,
+        /// Editor instance that asked for the paste.
+        instance_id: EditorInstanceId,
         /// The image to add, if the clipboard held one.
         image: Option<RgbaImage>,
     },

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 use crate::render::flatten_document;
 use image::{Rgba, RgbaImage};
@@ -1592,7 +1594,7 @@ fn test_resize_resamples_frozen_ink_on_the_document_grid() {
     .expect("the fractional resize succeeds");
 
     assert_eq!(
-        doc.frozen_ink.as_ref().expect("the frozen layer stays"),
+        doc.frozen_ink.as_deref().expect("the frozen layer stays"),
         &resample_image(&before, 133, 101),
         "the frozen layer must use the screenshot's sampling grid"
     );
@@ -1681,7 +1683,7 @@ fn test_growth_pads_the_frozen_ink_layer_with_the_base() {
     .expect("cropping succeeds");
     let frozen_before = crate::render::compose_document_pixels(
         &composed(&doc),
-        doc.frozen_ink.as_ref(),
+        doc.frozen_ink.as_deref(),
         &doc.annotations,
     );
 
@@ -1697,7 +1699,7 @@ fn test_growth_pads_the_frozen_ink_layer_with_the_base() {
 
     let frozen_after = crate::render::compose_document_pixels(
         &composed(&doc),
-        doc.frozen_ink.as_ref(),
+        doc.frozen_ink.as_deref(),
         &doc.annotations,
     );
     let difference = max_channel_difference_between_regions(
@@ -2103,4 +2105,74 @@ fn test_resize_scales_visible_and_hidden_layers_proportionally() {
             "resize does not resample the source"
         );
     }
+}
+
+#[test]
+fn test_crop_of_a_single_native_layer_uses_the_layer_buffer() {
+    let mut doc = ImageDocument::new(gradient_image(20, 20));
+    assert!(
+        doc.native_single_layer().is_some(),
+        "a fresh document is one native layer"
+    );
+    let source = doc.layers[0].pixels.clone();
+
+    doc.apply(EditCommand::Crop(CropRect {
+        x: 5,
+        y: 5,
+        width: 10,
+        height: 10,
+    }))
+    .expect("the crop succeeds");
+
+    let expected = imageops::crop_imm(source.as_ref(), 5, 5, 10, 10).to_image();
+    assert_eq!(composed(&doc), expected);
+}
+
+#[test]
+fn test_frozen_ink_arc_is_shared_across_layer_history() {
+    let mut doc = ImageDocument::new(RgbaImage::from_pixel(100, 80, Rgba([255, 255, 255, 255])));
+    doc.apply(EditCommand::AddAnnotation(arrow(
+        [10.0, 40.0],
+        [70.0, 40.0],
+    )))
+    .expect("the arrow is added");
+    doc.apply(EditCommand::Crop(CropRect {
+        x: 20,
+        y: 20,
+        width: 40,
+        height: 40,
+    }))
+    .expect("the crop freezes the arrow");
+    let frozen = doc.frozen_ink.clone().expect("the arrow is frozen");
+    let pointer = Arc::as_ptr(&frozen);
+
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(RgbaImage::from_pixel(10, 10, Rgba([1, 2, 3, 255]))),
+        rect: rect([5.0, 5.0], [15.0, 15.0]),
+        name: "Image 2".to_string(),
+    })
+    .expect("the layer is added");
+    let second = doc.layers[1].id;
+    doc.apply(EditCommand::ReorderLayer {
+        id: second,
+        to_index: 0,
+    })
+    .expect("the layer moves");
+    assert_eq!(
+        Arc::as_ptr(doc.frozen_ink.as_ref().expect("the ink stays")),
+        pointer,
+        "a layer edit shares the frozen ink buffer"
+    );
+
+    assert_eq!(doc.undo(), HistoryStep::Stationary);
+    assert_eq!(
+        Arc::as_ptr(doc.frozen_ink.as_ref().expect("undo keeps the ink")),
+        pointer,
+        "the undo snapshot shares the frozen ink buffer"
+    );
+    assert_eq!(doc.redo(), HistoryStep::Stationary);
+    assert_eq!(
+        Arc::as_ptr(doc.frozen_ink.as_ref().expect("redo keeps the ink")),
+        pointer
+    );
 }

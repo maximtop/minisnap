@@ -160,10 +160,16 @@ impl ApplicationHandler<AppEvent> for AppState {
                 }
                 self.maybe_install_update();
             }
-            AppEvent::ClipboardPasteFinished { window_id, image } => {
+            AppEvent::ClipboardPasteFinished {
+                window_id,
+                instance_id,
+                image,
+            } => {
                 self.busy.finish_clipboard_read();
                 if let Some(image) = image
-                    && let Err(err) = self.window_host.paste_clipboard_image(window_id, image)
+                    && let Err(err) =
+                        self.window_host
+                            .paste_clipboard_image(window_id, instance_id, image)
                 {
                     tracing::warn!(
                         error = %err,

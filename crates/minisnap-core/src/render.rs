@@ -1145,7 +1145,7 @@ pub fn compose_layers(layers: &[ImageLayer], canvas_size: [u32; 2]) -> RgbaImage
 }
 
 /// Whether a layer sits at the origin and fills the canvas at its own size.
-fn layer_fills_canvas(layer: &ImageLayer, canvas_size: [u32; 2]) -> bool {
+pub(crate) fn layer_fills_canvas(layer: &ImageLayer, canvas_size: [u32; 2]) -> bool {
     layer.rect.min == [0.0, 0.0]
         && layer.pixels.width() == canvas_size[0]
         && layer.pixels.height() == canvas_size[1]
@@ -1153,15 +1153,29 @@ fn layer_fills_canvas(layer: &ImageLayer, canvas_size: [u32; 2]) -> bool {
         && layer.rect.height() == canvas_size[1] as f32
 }
 
+/// Integer pixels one layer covers, from its fractional edges.
+///
+/// A pixel is covered when its centre lies inside the layer rectangle, the same
+/// half-open rule the preview and the pixel effects use. Rounding the origin and
+/// the width separately would drop or shift layers thinner than one pixel.
+fn layer_pixel_coverage(rect: AnnotationRect) -> Option<(i64, i64, u32, u32)> {
+    let start_x = (rect.min[0] - 0.5).ceil();
+    let start_y = (rect.min[1] - 0.5).ceil();
+    let end_x = (rect.max[0] - 0.5).ceil();
+    let end_y = (rect.max[1] - 0.5).ceil();
+    let width = (end_x - start_x).max(0.0) as u32;
+    let height = (end_y - start_y).max(0.0) as u32;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((start_x as i64, start_y as i64, width, height))
+}
+
 /// Draw one layer into a composed canvas, resampling when it is scaled.
 fn compose_layer(canvas: &mut RgbaImage, layer: &ImageLayer) {
-    let target_width = layer.rect.width().round().max(0.0) as u32;
-    let target_height = layer.rect.height().round().max(0.0) as u32;
-    if target_width == 0 || target_height == 0 {
+    let Some((x, y, target_width, target_height)) = layer_pixel_coverage(layer.rect) else {
         return;
-    }
-    let x = layer.rect.min[0].round() as i64;
-    let y = layer.rect.min[1].round() as i64;
+    };
     if layer.pixels.width() == target_width && layer.pixels.height() == target_height {
         crate::effects::composite_over_at(canvas, &layer.pixels, x, y);
     } else {
@@ -1183,7 +1197,7 @@ pub fn flatten_document(doc: &ImageDocument) -> Result<RgbaImage, RenderError> {
         return bake_annotations(&composed, &doc.annotations);
     }
 
-    let composed = compose_document_pixels(&composed, doc.frozen_ink.as_ref(), &doc.annotations);
+    let composed = compose_document_pixels(&composed, doc.frozen_ink.as_deref(), &doc.annotations);
     if !doc.annotations.iter().any(Annotation::is_ink) {
         return Ok(composed);
     }

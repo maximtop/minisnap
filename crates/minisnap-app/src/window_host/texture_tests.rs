@@ -346,7 +346,7 @@ fn test_composite_texture_falls_back_to_live_layers_during_layer_drag() {
     let job = texture.start_job(key);
     texture.apply_result(job, key, key, test_color_image());
     let (composite_frame, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
-    composite_frame.composite.expect("the composite uploads");
+    let composite = composite_frame.composite.expect("the composite uploads");
 
     state.selection = Some(SelectedItem::Layer(top));
     state.begin_layer_drag(top, crate::editor_state::LayerGrip::Body, [70.0, 20.0]);
@@ -360,18 +360,38 @@ fn test_composite_texture_falls_back_to_live_layers_during_layer_drag() {
 
     assert!(state.finish_layer_drag().expect("the drag commits"));
     let (after, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
-    assert!(
-        after.composite.is_none(),
-        "the live layers stand in until the new composite is rebuilt"
+    assert_eq!(
+        after.composite,
+        Some(composite),
+        "the last baked frame stays visible while the worker rebuilds"
     );
 
-    let new_key = state.texture_key();
-    let job = texture.start_job(new_key);
-    texture.apply_result(job, new_key, new_key, test_color_image());
-    let (rebuilt, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
-    assert!(
-        rebuilt.composite.is_some(),
-        "the rebuilt composite replaces the live fallback"
+    state
+        .document
+        .apply(EditCommand::ReorderLayer {
+            id: top,
+            to_index: 0,
+        })
+        .expect("the layer moves to the bottom");
+    let (reordered, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert_eq!(
+        reordered.composite,
+        Some(composite),
+        "a reorder keeps the blur visible instead of flashing raw layers"
+    );
+
+    state
+        .document
+        .apply(EditCommand::SetLayerVisibility {
+            id: top,
+            visible: false,
+        })
+        .expect("the top layer hides");
+    let (hidden, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert_eq!(
+        hidden.composite,
+        Some(composite),
+        "a visibility change keeps the blur visible too"
     );
 }
 
@@ -449,7 +469,7 @@ fn test_sync_document_texture_uploads_a_ready_composite() {
 }
 
 #[test]
-fn test_sync_document_texture_converts_a_plain_omission_in_frame() {
+fn test_sync_document_texture_omits_a_sole_effect_to_live_layers() {
     let ctx = egui::Context::default();
     let mut state = editor_state(40, 30);
     let spot = spotlight([2.0, 2.0], [20.0, 20.0]);
@@ -458,17 +478,17 @@ fn test_sync_document_texture_converts_a_plain_omission_in_frame() {
     state.begin_annotation_drag(crate::editor_state::Grip::Body, [5.0, 5.0]);
     state.mark_annotation_drag_travelled();
     assert_eq!(state.texture_key().omitted_effect, Some(0));
+    let base = state.document.layers()[0].id;
 
     let mut texture = DocumentTextureState::default();
-    let (textures, output) = sync_frame(&ctx, 2048, &mut state, &mut texture);
-    let composite = textures
-        .composite
-        .expect("the plain omission raster converts in the frame");
-    let uploaded = uploaded_color_image(&output, composite).expect("the omission uploads");
-    assert_eq!(uploaded.size, [40, 30]);
-    assert_eq!(
-        uploaded.pixels[0],
-        egui::Color32::from_rgba_unmultiplied(5, 10, 15, 255)
+    let (textures, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert!(
+        textures.composite.is_none(),
+        "the plain omission paints the cached layers instead of recomposing"
+    );
+    assert!(
+        textures.layer_id(base).is_some(),
+        "the layer texture stands in for the omitted effect"
     );
 }
 

@@ -2086,3 +2086,43 @@ fn test_callout_bounds_survive_a_head_inside_the_text() {
         "the text bounds cover the anchor, got {bounds:?}"
     );
 }
+
+#[test]
+fn test_compose_layers_keeps_layers_thinner_than_a_pixel() {
+    let thin = layer(
+        RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])),
+        rect([0.4, 0.4], [0.8, 0.8]),
+        true,
+        "Image 1",
+    );
+    let composed = compose_layers(&[thin], [2, 2]);
+    assert_eq!(
+        composed.get_pixel(0, 0)[3],
+        255,
+        "a layer around the first pixel centre must cover it"
+    );
+    for (x, y) in [(1, 0), (0, 1), (1, 1)] {
+        assert_eq!(
+            composed.get_pixel(x, y)[3],
+            0,
+            "pixel ({x}, {y}) lies outside the thin layer"
+        );
+    }
+
+    let wider = layer(
+        RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])),
+        rect([0.4, 0.4], [1.6, 1.6]),
+        true,
+        "Image 1",
+    );
+    let composed = compose_layers(&[wider], [2, 2]);
+    for y in 0..2 {
+        for x in 0..2 {
+            assert_eq!(
+                composed.get_pixel(x, y)[3],
+                255,
+                "the layer covers the centre of pixel ({x}, {y})"
+            );
+        }
+    }
+}

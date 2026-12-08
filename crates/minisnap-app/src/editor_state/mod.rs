@@ -11,6 +11,7 @@ mod tools;
 mod viewport;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use minisnap_core::config::ToolDefaults;
 use minisnap_core::document::ImageDocument;
@@ -41,6 +42,22 @@ pub(crate) use tools::{
 };
 use tools::{DEFAULT_FONT_SIZE, DEFAULT_HIGHLIGHT_WIDTH, DEFAULT_STROKE_WIDTH};
 pub(crate) use viewport::{ViewportTransform, scroll_pan};
+
+/// Process-unique identity of one open editor window.
+///
+/// macOS may reuse a `WindowId` after a window closes, so a worker result also
+/// carries the editor instance it belongs to and is dropped when that instance
+/// is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EditorInstanceId(u64);
+
+impl EditorInstanceId {
+    /// Allocate the next unused editor identity.
+    pub fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// The document available to reopen for the current app session.
 #[derive(Default)]
@@ -81,6 +98,8 @@ struct ExplicitToolChoices {
 /// Everything one editor window needs to draw and edit its image.
 pub struct EditorState {
     pub document: ImageDocument,
+    /// Identity a background paste must match to reach this editor.
+    instance_id: EditorInstanceId,
     pub active_tool: ToolKind,
     pub active_color: [u8; 4],
     pub stroke_width: f32,
@@ -132,6 +151,7 @@ impl EditorState {
         let last_canvas_size = [document.width() as f32, document.height() as f32];
         let mut state = Self {
             document,
+            instance_id: EditorInstanceId::next(),
             active_tool: ToolKind::default(),
             active_color: defaults.active_color.unwrap_or(COLOR_SWATCHES[0].1),
             stroke_width: defaults.stroke_width.unwrap_or(DEFAULT_STROKE_WIDTH),
@@ -237,6 +257,16 @@ impl EditorState {
     pub(crate) fn into_reopen_document(mut self) -> ImageDocument {
         self.commit_open_text();
         self.document.without_history()
+    }
+
+    /// Identity of this editor for background results.
+    pub fn instance_id(&self) -> EditorInstanceId {
+        self.instance_id
+    }
+
+    /// Whether a paste result belongs to this editor instance.
+    pub fn accepts_paste(&self, instance_id: EditorInstanceId) -> bool {
+        self.instance_id == instance_id
     }
 
     /// Index of the selected annotation, when an annotation is selected.

@@ -46,6 +46,18 @@ pub enum EditorAction {
     SelectUploadDestination(UploadDestination),
 }
 
+/// Whether an editor text field, not just any focused control, owns the keyboard.
+///
+/// `Context::wants_keyboard_input` is also true for a Tab-focused toolbar
+/// button, which must not block a clipboard paste into the canvas.
+pub(crate) fn editor_text_field_has_focus(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| {
+        memory.has_focus(inline_text_id())
+            || memory.has_focus(resize::resize_width_input_id())
+            || memory.has_focus(resize::resize_height_input_id())
+    })
+}
+
 /// Per-context flag set when a text field owned the keyboard at the end of a frame.
 fn text_field_owned_id() -> egui::Id {
     egui::Id::new("minisnap_text_field_owned")

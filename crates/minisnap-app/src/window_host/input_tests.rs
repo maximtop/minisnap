@@ -1447,3 +1447,34 @@ fn test_queue_editor_paste_yields_to_a_focused_text_field() {
     );
     assert!(input.events.is_empty());
 }
+
+#[test]
+fn test_queue_editor_paste_claims_with_a_non_text_control_focused() {
+    let ctx = create_egui_context(ThemeSetting::System).expect("the context starts");
+    let mut content = WindowContent::Editor(Box::new(editor_state(200, 150)));
+    run_window_frame(&ctx, &mut content, Vec::new());
+    let id = crate::test_support::widget_id("tool_select").expect("the Select tool is recorded");
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    assert!(
+        !crate::editor_ui::editor_text_field_has_focus(&ctx),
+        "a toolbar button is not an editor text field"
+    );
+
+    let mut input = egui::RawInput::default();
+    assert!(
+        queue_editor_paste(
+            &content,
+            &ctx,
+            PasteKey {
+                logical: &Key::Character("v".into()),
+                physical: PhysicalKey::Code(KeyCode::KeyV),
+                state: ElementState::Pressed,
+                repeat: false,
+                modifiers: command_modifiers(),
+            },
+            &mut input,
+        ),
+        "a focused toolbar button must not block the canvas paste"
+    );
+    assert_eq!(input.events.len(), 1);
+}

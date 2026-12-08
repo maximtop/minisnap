@@ -5,6 +5,7 @@ use minisnap_core::notify::MockNotifier;
 
 use super::super::test_doubles::{MockCapture, RecordingSender, Reply, sample_image};
 use super::*;
+use crate::editor_state::EditorInstanceId;
 
 #[test]
 fn test_execute_capture_reports_every_outcome_through_capture_finished() {
@@ -499,17 +500,20 @@ fn test_execute_clipboard_paste_sends_image_for_target_window() {
     let notifier = MockNotifier::new();
     let sender = RecordingSender::default();
     let window_id = WindowId::dummy();
+    let instance_id = EditorInstanceId::next();
 
-    execute_clipboard_paste(window_id, &clipboard, &notifier, &sender);
+    execute_clipboard_paste(window_id, instance_id, &clipboard, &notifier, &sender);
 
     let events = sender.take();
     assert_eq!(events.len(), 1);
     match &events[0] {
         AppEvent::ClipboardPasteFinished {
             window_id: event_window,
+            instance_id: event_instance,
             image: Some(image),
         } => {
             assert_eq!(*event_window, window_id);
+            assert_eq!(*event_instance, instance_id);
             assert_eq!(image.dimensions(), (3, 2));
         }
         other => panic!("expected a paste result, got {other:?}"),
@@ -524,7 +528,13 @@ fn test_execute_clipboard_paste_downscales_oversized_image() {
     let notifier = MockNotifier::new();
     let sender = RecordingSender::default();
 
-    execute_clipboard_paste(WindowId::dummy(), &clipboard, &notifier, &sender);
+    execute_clipboard_paste(
+        WindowId::dummy(),
+        EditorInstanceId::next(),
+        &clipboard,
+        &notifier,
+        &sender,
+    );
 
     let events = sender.take();
     assert_eq!(events.len(), 1);
@@ -547,19 +557,26 @@ fn test_execute_clipboard_paste_emits_none_silently_on_empty_or_error() {
     let notifier = MockNotifier::new();
     let sender = RecordingSender::default();
     let window_id = WindowId::dummy();
+    let instance_id = EditorInstanceId::next();
 
     let empty = MockClipboard::new();
-    execute_clipboard_paste(window_id, &empty, &notifier, &sender);
+    execute_clipboard_paste(window_id, instance_id, &empty, &notifier, &sender);
     assert!(
         matches!(
             sender.take().as_slice(),
-            [AppEvent::ClipboardPasteFinished { window_id: event_window, image: None }]
-                if *event_window == window_id
+            [AppEvent::ClipboardPasteFinished { window_id: event_window, instance_id: event_instance, image: None }]
+                if *event_window == window_id && *event_instance == instance_id
         ),
         "an empty clipboard must report a silent empty paste"
     );
 
-    execute_clipboard_paste(window_id, &FailingReadClipboard, &notifier, &sender);
+    execute_clipboard_paste(
+        window_id,
+        instance_id,
+        &FailingReadClipboard,
+        &notifier,
+        &sender,
+    );
     assert!(
         matches!(
             sender.take().as_slice(),

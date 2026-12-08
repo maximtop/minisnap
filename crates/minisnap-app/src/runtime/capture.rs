@@ -12,6 +12,7 @@ use winit::event_loop::EventLoopProxy;
 use winit::window::WindowId;
 
 use super::{EMPTY_CLIPBOARD_MESSAGE, EventSender, INVALID_IMAGE_SIZE_MESSAGE, NOTIFICATION_TITLE};
+use crate::editor_state::EditorInstanceId;
 use crate::events::{AppEvent, CaptureKind, CaptureResult, CopyOutcome};
 
 /// Explain that an imported image was scaled down to fit the dimension limit.
@@ -104,6 +105,7 @@ pub fn execute_clipboard_open(
 /// no notice, so `⌘V` on a text-only clipboard changes nothing.
 pub fn execute_clipboard_paste(
     window_id: WindowId,
+    instance_id: EditorInstanceId,
     clipboard: &dyn ClipboardBackend,
     notifier: &dyn Notifier,
     sender: &dyn EventSender,
@@ -117,7 +119,11 @@ pub fn execute_clipboard_paste(
         }
     };
 
-    sender.send(AppEvent::ClipboardPasteFinished { window_id, image });
+    sender.send(AppEvent::ClipboardPasteFinished {
+        window_id,
+        instance_id,
+        image,
+    });
 }
 
 /// Copy the document for a worker that copies, saves, or uploads it.
@@ -151,12 +157,19 @@ pub fn spawn_clipboard_open(
 /// Read the clipboard for one `⌘V` paste on a worker thread.
 pub fn spawn_clipboard_paste(
     window_id: WindowId,
+    instance_id: EditorInstanceId,
     clipboard: Arc<dyn ClipboardBackend>,
     notifier: Arc<dyn Notifier>,
     proxy: EventLoopProxy<AppEvent>,
 ) {
     std::thread::spawn(move || {
-        execute_clipboard_paste(window_id, clipboard.as_ref(), notifier.as_ref(), &proxy);
+        execute_clipboard_paste(
+            window_id,
+            instance_id,
+            clipboard.as_ref(),
+            notifier.as_ref(),
+            &proxy,
+        );
     });
 }
 

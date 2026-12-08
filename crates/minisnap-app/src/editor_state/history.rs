@@ -10,8 +10,9 @@ impl EditorState {
         self.commit_open_text();
         self.clear_selection();
         let old = [self.document.width(), self.document.height()];
+        let previous_layers = self.document.layers().len();
         let step = self.document.undo();
-        self.apply_history_step(old, step)
+        self.apply_history_step(old, previous_layers, step)
     }
 
     /// Redo one edit and keep the original pixels at the same screen position.
@@ -19,11 +20,17 @@ impl EditorState {
         self.commit_open_text();
         self.clear_selection();
         let old = [self.document.width(), self.document.height()];
+        let previous_layers = self.document.layers().len();
         let step = self.document.redo();
-        self.apply_history_step(old, step)
+        self.apply_history_step(old, previous_layers, step)
     }
 
-    fn apply_history_step(&mut self, old: [u32; 2], step: HistoryStep) -> bool {
+    fn apply_history_step(
+        &mut self,
+        old: [u32; 2],
+        previous_layers: usize,
+        step: HistoryStep,
+    ) -> bool {
         if step == HistoryStep::Empty {
             return false;
         }
@@ -50,7 +57,7 @@ impl EditorState {
         if step != HistoryStep::Annotations {
             self.texture_revision += 1;
         }
-        self.sync_layers_panel_open();
+        self.sync_layers_panel_after_layer_count_change(previous_layers);
         true
     }
 

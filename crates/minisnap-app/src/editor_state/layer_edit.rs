@@ -63,13 +63,9 @@ impl EditorState {
         if let Some(id) = self.selected_layer_id()
             && let Some(layer) = self.document.layer_by_id(id)
             && layer.visible
+            && let Some(grip) = layer_corner_grip(layer.rect, point, tolerance)
         {
-            if let Some(grip) = layer_corner_grip(layer.rect, point, tolerance) {
-                return Some((id, grip));
-            }
-            if layer.rect.contains(point) {
-                return Some((id, LayerGrip::Body));
-            }
+            return Some((id, grip));
         }
 
         self.document
@@ -191,16 +187,25 @@ impl EditorState {
 
         let centre = self.viewport_centre_image();
         let size = [image.width() as f32, image.height() as f32];
+        // Snap the top-left corner, not both edges, so a viewport centre on a
+        // half pixel cannot round a full-width image one pixel past the limit.
+        let min = [
+            (centre[0] - size[0] * 0.5).round(),
+            (centre[1] - size[1] * 0.5).round(),
+        ];
         let rect = AnnotationRect {
-            min: [centre[0] - size[0] * 0.5, centre[1] - size[1] * 0.5],
-            max: [centre[0] + size[0] * 0.5, centre[1] + size[1] * 0.5],
+            min,
+            max: [min[0] + size[0], min[1] + size[1]],
         };
         let name = self.document.next_layer_name();
-        self.apply_layer_edit(EditCommand::AddLayer {
+        if let Err(err) = self.apply_layer_edit(EditCommand::AddLayer {
             pixels: Arc::new(image),
             rect,
             name,
-        })?;
+        }) {
+            self.set_status(err.to_string(), true);
+            return Err(err);
+        }
 
         if let Some(id) = self.document.layers().last().map(|layer| layer.id) {
             self.select_layer(id);
@@ -237,11 +242,12 @@ impl EditorState {
 
     /// Remove one layer, clearing its selection and hiding the panel at one.
     pub fn remove_layer(&mut self, id: LayerId) -> Result<(), DocumentError> {
+        let previous_layers = self.document.layers().len();
         self.apply_layer_edit(EditCommand::RemoveLayer { id })?;
         if self.selected_layer_id() == Some(id) {
             self.selection = None;
         }
-        self.sync_layers_panel_open();
+        self.sync_layers_panel_after_layer_count_change(previous_layers);
         Ok(())
     }
 
@@ -288,8 +294,8 @@ impl EditorState {
     ) -> Result<AppliedEdit, DocumentError> {
         let old = [self.document.width(), self.document.height()];
         let edit = self.document.apply(cmd)?;
-        if edit.size_changed {
-            let new = [self.document.width(), self.document.height()];
+        let new = [self.document.width(), self.document.height()];
+        if edit.size_changed || edit.offset != [0, 0] {
             self.pan = pan_after_growth(
                 self.pan,
                 old,
@@ -297,6 +303,8 @@ impl EditorState {
                 edit.offset,
                 self.view_points_per_pixel(),
             );
+        }
+        if edit.size_changed {
             self.refresh_resize_after_size_change(old, new);
         }
         if edit.texture_changed {
@@ -325,6 +333,19 @@ impl EditorState {
     /// show it.
     pub(super) fn sync_layers_panel_open(&mut self) {
         self.layers_panel_open = self.document.layers().len() >= 2;
+    }
+
+    /// Update the panel after an edit that may add or remove layers.
+    ///
+    /// Only the transition from one layer to two opens it; a user-collapsed
+    /// panel stays collapsed while two or more layers remain.
+    pub(super) fn sync_layers_panel_after_layer_count_change(&mut self, previous_count: usize) {
+        let count = self.document.layers().len();
+        if count < 2 {
+            self.layers_panel_open = false;
+        } else if previous_count < 2 {
+            self.layers_panel_open = true;
+        }
     }
 
     /// Image-space point at the centre of the canvas the editor drew last.
@@ -365,8 +386,17 @@ fn resized_layer_rect(
     let fixed = corner.opposite().point(original);
     let width = original.width().max(f32::EPSILON);
     let height = original.height().max(f32::EPSILON);
-    let scale_x = (target[0] - fixed[0]).abs() / width;
-    let scale_y = (target[1] - fixed[1]).abs() / height;
+    let (x_direction, y_direction) = match corner {
+        Corner::TopLeft => (-1.0, -1.0),
+        Corner::TopRight => (1.0, -1.0),
+        Corner::BottomLeft => (-1.0, 1.0),
+        Corner::BottomRight => (1.0, 1.0),
+    };
+    // Project onto the handle's outward direction: dragging past the opposite
+    // corner yields a negative projection and must stay at the minimum instead
+    // of growing the layer again.
+    let scale_x = ((target[0] - fixed[0]) * x_direction).max(0.0) / width;
+    let scale_y = ((target[1] - fixed[1]) * y_direction).max(0.0) / height;
     let mut scale = if (scale_x - 1.0).abs() >= (scale_y - 1.0).abs() {
         scale_x
     } else {
@@ -384,12 +414,6 @@ fn resized_layer_rect(
 
     let new_width = width * scale;
     let new_height = height * scale;
-    let (x_direction, y_direction) = match corner {
-        Corner::TopLeft => (-1.0, -1.0),
-        Corner::TopRight => (1.0, -1.0),
-        Corner::BottomLeft => (-1.0, 1.0),
-        Corner::BottomRight => (1.0, 1.0),
-    };
     let min = [
         if x_direction > 0.0 {
             fixed[0]

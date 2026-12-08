@@ -310,12 +310,6 @@ impl DocumentTextureState {
     }
 }
 
-/// Whether a whole image fits the device limit and the in-frame budget.
-fn can_convert_synchronously(image: [u32; 2], max_side: u32) -> bool {
-    let pixels = u64::from(image[0]) * u64::from(image[1]);
-    texture_size_within_limit(image, max_side) == image && pixels <= SYNC_TEXTURE_PIXELS
-}
-
 /// Largest size of a texture that keeps the document's aspect ratio.
 ///
 /// An image whose longest side fits `max_side` is returned unchanged. A larger
@@ -378,7 +372,7 @@ fn texture_source_for(document: &ImageDocument, key: TextureKey) -> TextureSourc
     TextureSource {
         layers: document.layers.clone(),
         canvas_size: document.canvas_size,
-        frozen_ink: document.frozen_ink.clone(),
+        frozen_ink: document.frozen_ink.as_ref().map(|ink| (**ink).clone()),
         effects,
     }
 }
@@ -562,27 +556,19 @@ pub(super) fn sync_document_texture(
             }
         } else if let Some(id) = texture.handle_for(key) {
             composite = Some(id);
-        } else if source_is_plain(state, key)
-            && can_convert_synchronously(state.document.canvas_size, max_side)
-        {
-            // A live effect drag omits its effect, which leaves a plain raster
-            // that a small document can still convert in this frame.
-            let preview = texture_size_within_limit(state.document.canvas_size, max_side);
-            let source = texture_source_for(&state.document, key);
-            let pixels = source.into_pixels();
-            let color_image = document_color_image(&pixels, preview, max_side);
-            composite = Some(upload_document_image(ctx, texture, key, color_image));
         } else if let Some(effect) = state.pending_effect()
             && let Some((omitted, handle)) = &texture.omission
             && omitted.omitted_effect == Some(effect)
             && Some(omitted.revision) == state.pending_effect_revision()
         {
             composite = Some(handle.id());
-        } else if state.document.frozen_ink.is_some()
-            && let Some(id) = texture.committed_id()
-        {
-            // Without frozen ink the live layers match the new revision better
-            // than the old composite, so they stand in until the worker returns.
+        } else if source_is_plain(state, key) {
+            // Omitting the only effect leaves the plain layers. Paint their
+            // cached GPU textures instead of resampling them on this thread.
+            composite = None;
+        } else if let Some(id) = texture.committed_id() {
+            // Keep the last baked frame while a reorder or visibility change
+            // rebuilds it, so a blur never flashes into raw layers.
             composite = Some(id);
         }
     }
@@ -622,6 +608,17 @@ impl WindowHost {
             return None;
         }
         Some(managed.document_texture.start_job(key))
+    }
+
+    /// Identity of the editor instance in one window, when it is an editor.
+    pub fn editor_instance_id(
+        &self,
+        window_id: WindowId,
+    ) -> Option<crate::editor_state::EditorInstanceId> {
+        match &self.windows.get(&window_id)?.content {
+            WindowContent::Editor(state) => Some(state.instance_id()),
+            _ => None,
+        }
     }
 
     /// Full-resolution pixels of one layer, for its texture worker.

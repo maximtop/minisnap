@@ -1337,3 +1337,28 @@ fn test_command_v_pastes_text_inside_text_and_resize_fields() {
         "a resize field keeps Command-V for pasting text"
     );
 }
+
+#[test]
+fn test_command_v_requests_a_paste_with_a_toolbar_button_focused() {
+    let ctx = editor_context();
+    let mut state = test_state(200, 150);
+    run_frame(&ctx, &mut state, Vec::new());
+    let id = crate::test_support::widget_id("tool_select").expect("the Select tool is recorded");
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    assert!(
+        !crate::editor_ui::editor_text_field_has_focus(&ctx),
+        "a toolbar button is not an editor text field"
+    );
+
+    let action = run_frame(
+        &ctx,
+        &mut state,
+        vec![key_event(egui::Key::V, command_modifiers())],
+    );
+
+    assert_eq!(
+        action,
+        EditorAction::PasteFromClipboard,
+        "a focused toolbar button must not block the canvas paste"
+    );
+}

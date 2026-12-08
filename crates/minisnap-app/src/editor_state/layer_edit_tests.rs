@@ -6,7 +6,7 @@ use minisnap_core::document::{AnnotationRect, DocumentError, EditCommand, LayerI
 use super::*;
 use crate::editor_state::test_helpers::{arrow, editor};
 use crate::editor_state::{
-    ActiveDraft, Corner, CropDraft, CropDrag, LayerGrip, SelectedItem, ToolKind,
+    ActiveDraft, Corner, CropDraft, CropDrag, EditorNotice, LayerGrip, SelectedItem, ToolKind,
 };
 
 fn rect(min: [f32; 2], max: [f32; 2]) -> AnnotationRect {
@@ -290,4 +290,123 @@ fn test_crop_and_delete_to_one_layer_hide_panel_and_undo_reopens() {
     assert!(cropped.undo(), "the crop is undoable");
     assert_eq!(cropped.document.layers().len(), 2);
     assert!(cropped.layers_panel_open, "undo restores the panel");
+}
+
+#[test]
+fn test_layer_body_hit_prefers_the_topmost_overlapping_layer() {
+    let mut state = editor(100, 80);
+    let base = state.document.layers()[0].id;
+    let top = add_layer(&mut state, rect([20.0, 20.0], [80.0, 60.0]));
+    state.selection = Some(SelectedItem::Layer(base));
+
+    let hit = state
+        .layer_target_at([50.0, 40.0], 5.0)
+        .expect("a layer is hit");
+
+    assert!(
+        matches!(hit, (id, LayerGrip::Body) if id == top),
+        "the topmost visible body wins even when a lower layer is selected"
+    );
+}
+
+#[test]
+fn test_select_tool_keeps_the_minimum_resize_when_dragged_past_the_anchor() {
+    let mut state = editor(200, 200);
+    let id = add_layer(&mut state, rect([50.0, 50.0], [90.0, 70.0]));
+
+    state.begin_layer_drag(id, LayerGrip::Corner(Corner::BottomRight), [90.0, 70.0]);
+    state.update_layer_drag([10.0, 10.0]);
+    assert!(state.finish_layer_drag().expect("the resize commits"));
+
+    let resized = state
+        .document
+        .layer_by_id(id)
+        .expect("the layer stays")
+        .rect;
+    assert_eq!(
+        resized.min,
+        [50.0, 50.0],
+        "the opposite corner stays anchored"
+    );
+    assert_eq!(
+        resized.width(),
+        32.0,
+        "dragging past the anchor stops at the minimum instead of growing"
+    );
+    assert_eq!(resized.height(), 16.0);
+}
+
+#[test]
+fn test_paste_clipboard_image_snaps_edges_to_whole_pixels() {
+    let mut state = editor(101, 80);
+    state.set_window_scale_factor(1.0);
+    state.set_last_canvas_size([101.0, 80.0]);
+    state.pan = [0.0, 0.0];
+    state.zoom = 1.0;
+
+    state
+        .paste_clipboard_image(RgbaImage::from_pixel(100, 60, Rgba([1, 2, 3, 255])))
+        .expect("a fitting image pastes");
+
+    let pasted = state.document.layers().last().expect("the pasted layer");
+    assert_eq!(pasted.rect.width(), 100.0);
+    assert_eq!(pasted.rect.height(), 60.0);
+    for edge in [pasted.rect.min, pasted.rect.max] {
+        assert_eq!(edge[0].fract(), 0.0, "x edges are whole pixels");
+        assert_eq!(edge[1].fract(), 0.0, "y edges are whole pixels");
+    }
+}
+
+#[test]
+fn test_paste_clipboard_image_reports_a_genuine_canvas_overflow() {
+    let mut state = editor(100, 80);
+    state.set_window_scale_factor(1.0);
+    state.set_last_canvas_size([100.0, 100.0]);
+    state.pan = [-8950.0, 0.0];
+    state.zoom = 1.0;
+
+    let result =
+        state.paste_clipboard_image(RgbaImage::from_pixel(16384, 10, Rgba([1, 2, 3, 255])));
+
+    assert!(
+        matches!(result, Err(DocumentError::CanvasTooLarge { .. })),
+        "a paste that cannot fit reports the limit"
+    );
+    assert!(
+        matches!(state.notice, Some(EditorNotice::Error { .. })),
+        "the overflow reaches the editor status"
+    );
+    assert_eq!(state.document.layers().len(), 1);
+}
+
+#[test]
+fn test_collapsed_layers_panel_stays_collapsed_through_undo_and_history() {
+    let mut state = editor(100, 80);
+    add_layer(&mut state, rect([10.0, 10.0], [20.0, 20.0]));
+    add_layer(&mut state, rect([30.0, 30.0], [40.0, 40.0]));
+    assert_eq!(state.document.layers().len(), 3);
+    state.layers_panel_open = false;
+
+    state
+        .document
+        .apply(EditCommand::AddAnnotation(arrow([5.0, 5.0], [15.0, 5.0])))
+        .expect("the annotation is added");
+    assert!(state.undo());
+    assert!(
+        !state.layers_panel_open,
+        "an annotation undo keeps the panel collapsed"
+    );
+    assert!(state.redo());
+    assert!(
+        !state.layers_panel_open,
+        "an annotation redo keeps the panel collapsed"
+    );
+
+    let removed = state.document.layers().last().expect("a layer").id;
+    state.remove_layer(removed).expect("the layer is removed");
+    assert_eq!(state.document.layers().len(), 2);
+    assert!(
+        !state.layers_panel_open,
+        "removing a layer while two remain keeps the panel collapsed"
+    );
 }

@@ -342,3 +342,14 @@ fn test_tool_switch_commits_an_outside_text_and_grows_the_canvas() {
     ));
     assert_eq!(state.texture_key().revision, 1);
 }
+
+#[test]
+fn test_editor_instances_are_unique_and_accept_only_their_paste() {
+    let first = editor(40, 30);
+    let second = editor(40, 30);
+
+    assert_ne!(first.instance_id(), second.instance_id());
+    assert!(first.accepts_paste(first.instance_id()));
+    assert!(!first.accepts_paste(second.instance_id()));
+    assert!(!second.accepts_paste(first.instance_id()));
+}
