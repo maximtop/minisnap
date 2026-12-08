@@ -21,10 +21,15 @@ use minisnap_core::config::{
 };
 use minisnap_core::media::export::MacOsVideoExporter;
 use minisnap_core::media::{MacOsThumbnailer, Thumbnailer, VideoExporter};
-use minisnap_core::notify::{MacOsNotifier, Notifier};
+use minisnap_core::notify::{
+    MacOsNotifier, NotificationDelegate, Notifier, UserNotificationsNotifier,
+    install_notification_delegate,
+};
 use minisnap_core::recording::{MacOsRecordingBackend, RecordingBackend};
+use minisnap_core::update::app_bundle::app_bundle_root;
 use minisnap_core::update::install::{RelaunchLauncher, SystemRelaunchLauncher};
 use minisnap_core::update::version::AppVersion;
+use objc2::rc::Retained;
 use tray_icon::menu::{Menu, MenuEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
@@ -63,6 +68,28 @@ fn handing_off(helper_starting: bool, relaunch_in_flight: bool, installing: bool
     helper_starting || relaunch_in_flight || installing
 }
 
+/// Pick the notifier of this process and install its delegate.
+///
+/// Only a bundled process may touch the notification center: without a bundle
+/// proxy it raises, so `cargo run` and tests keep `osascript`. Runs on the main
+/// thread before the event loop starts, which is where the delegate belongs.
+fn notification_setup() -> (Arc<dyn Notifier>, Option<Retained<NotificationDelegate>>) {
+    let bundled = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(app_bundle_root)
+        .is_some();
+
+    if bundled {
+        (
+            Arc::new(UserNotificationsNotifier::new()),
+            Some(install_notification_delegate()),
+        )
+    } else {
+        (Arc::new(MacOsNotifier::new()), None)
+    }
+}
+
 /// Accessory application state driven by the winit event loop.
 pub struct AppState {
     proxy: EventLoopProxy<AppEvent>,
@@ -75,6 +102,9 @@ pub struct AppState {
     capture: Arc<dyn CaptureBackend>,
     clipboard: Arc<dyn ClipboardBackend>,
     notifier: Arc<dyn Notifier>,
+    /// Delegate that keeps notifications visible while minisnap is frontmost.
+    /// The center holds it weakly, so this field owns it for the process.
+    _notification_delegate: Option<Retained<NotificationDelegate>>,
     config: AppConfig,
     last_saved_tool_defaults: ToolDefaults,
     config_path: PathBuf,
@@ -152,7 +182,7 @@ impl AppState {
         let mut window_host = WindowHost::new(session_upload_destination(config.default_upload));
         window_host.set_theme(config.theme);
         window_host.set_editor_window_frame(config.editor_window);
-        let notifier: Arc<dyn Notifier> = Arc::new(MacOsNotifier::new());
+        let (notifier, notification_delegate) = notification_setup();
         let save_sender: Arc<dyn runtime::EventSender> = Arc::new(proxy.clone());
         let save_queue = SaveQueue::new(save_sender, Arc::clone(&notifier))?;
         let capture: Arc<dyn CaptureBackend> = Arc::new(MacOsCaptureBackend::new());
@@ -174,6 +204,7 @@ impl AppState {
             capture,
             clipboard: Arc::new(ArboardClipboard::new()),
             notifier,
+            _notification_delegate: notification_delegate,
             last_saved_tool_defaults: config.tool_defaults,
             config,
             config_path,

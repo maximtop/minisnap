@@ -24,6 +24,11 @@ then **Done**. If you close the system prompt, you can open System Settings
 from the permission window. If the relaunch fails, check
 `~/Library/Logs/minisnap/update-helper.log`.
 
+The first notification asks whether minisnap may notify you. After you allow
+it, notifications carry minisnap's icon, including while a minisnap window is
+frontmost. If you deny it, no notifications appear; enable them later in System
+Settings under **Notifications**.
+
 ## Edit a screenshot
 
 An area capture opens when you release the mouse. Press `Esc` to cancel

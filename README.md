@@ -14,6 +14,9 @@ Extract it and move `minisnap.app` to `/Applications`.
 Open minisnap. If it asks for Screen Recording access, click **Grant Access**,
 enable minisnap in System Settings, and click **Relaunch minisnap**.
 
+The first notification asks whether minisnap may notify you. After you allow
+it, notifications carry minisnap's icon.
+
 ## Mark up a screenshot
 
 1. Press `⌥⌘5` and drag to capture an area.

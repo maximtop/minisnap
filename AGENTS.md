@@ -47,6 +47,8 @@ to SFTP only.
       `objc2-core-foundation`, `block2`,
       and `dispatch2` (AVPlayer playback and AVAssetImageGenerator thumbnails);
       exports shell out to `/usr/bin/avconvert`.
+    - Notifications: `objc2-user-notifications` (from an app bundle;
+      `osascript` otherwise).
     - Upload: `russh` and `russh-sftp` (SFTP), `reqwest` with rustls (updates
       and Google Drive), `tokio`. `russh` runs with its default features off
       and `ring` as its crypto backend, the same one rustls uses. The
@@ -141,7 +143,7 @@ minisnap/
     │       ├── effects.rs   # Blur and spotlight pixel effects on the screenshot
     │       ├── filename.rs  # Screenshot or recording filename from the user's template
     │       ├── media/       # MediaPlayer, Thumbnailer, VideoExporter (avconvert)
-    │       ├── notify.rs    # Notifier over osascript
+    │       ├── notify.rs    # Notifier over UNUserNotificationCenter or osascript
     │       ├── recording.rs # RecordingBackend over screencapture -v
     │       ├── render.rs    # flatten_document, encode_image (PNG, JPEG)
     │       ├── update/      # Versions, bundle identity, release feed, verified install, relaunch helper
@@ -377,6 +379,10 @@ minisnap is a long-lived menu bar process. Design for that:
   worker that supervises a live process posts exactly one terminal result
   and then acknowledges it on its own channel, so Quit can reap it without
   waiting for the event loop.
+- Inside a `.app` notifications go through `UNUserNotificationCenter`; outside
+  one, where the center would throw, through `osascript`. The delegate that
+  keeps them visible while minisnap is frontmost is installed once at startup
+  and owned by `AppState`, because the center holds it weakly.
 - Save encodes and writes screenshots on one ordered worker after the panel
   returns, and copies a finished recording export on that same worker;
   accepted saves are counted and Quit waits up to `SAVE_ON_EXIT_TIMEOUT` for
@@ -773,11 +779,12 @@ Rules:
   `AppEvent`, and to the log through `tracing`. Never drop it.
 - `unsafe` is limited to the CoreGraphics permission query and request in
   `capture.rs`, the documented AppKit pointer and `superview()` access, Metal
-  surface setup, and the update alert's icon assignment in `macos.rs`, and the
-  `objc2`/`block2` calls in `media/player.rs` and `media/thumbnails.rs`. Any new
-  `unsafe` block needs a `// SAFETY:` comment, and `unsafe` inside an `unsafe fn`
-  must be explicit (`unsafe_op_in_unsafe_fn`). Workers never receive a player, a
-  window, or an AppKit object.
+  surface setup, and the update alert's icon assignment in `macos.rs`, the
+  `objc2`/`block2` calls in `media/player.rs` and `media/thumbnails.rs`, and the
+  notification delegate class, its `init`, and the `NSError` dereferences in
+  `notify.rs`. Any new `unsafe` block needs a `// SAFETY:` comment, and `unsafe`
+  inside an `unsafe fn` must be explicit (`unsafe_op_in_unsafe_fn`). Workers
+  never receive a player, a window, or an AppKit object.
 - Name constants for every magic number: limits, timeouts, sizes, default
   shortcuts.
 - Use `tracing` macros with structured fields
