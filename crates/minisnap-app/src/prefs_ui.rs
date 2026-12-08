@@ -491,57 +491,60 @@ fn save_status_pill(status: PrefsSaveStatus) -> (PillKind, &'static str) {
 fn draw_software_update(ui: &mut egui::Ui, state: &PrefsState, action: &mut PrefsAction) {
     let row = &state.update_row;
     let text = row.text();
+    let (key, label) = match row.button() {
+        UpdateRowButton::Check => ("software_update_check", "Check for Updates"),
+        UpdateRowButton::Install => ("software_update_install", "Install and Relaunch"),
+    };
+    let gap = crate::theme::SPACE_SM;
     let width = ui.available_width().max(0.0);
+    let status_width = (width - crate::widgets::button_width(ui, label) - gap).max(0.0);
 
-    ui.allocate_ui_with_layout(
-        egui::Vec2::new(width, crate::theme::CONTROL_HEIGHT),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            if matches!(row, UpdateRow::UpToDate) {
-                let tokens = crate::theme::tokens(ui.ctx());
-                ui.spacing_mut().item_spacing.x = crate::theme::SPACE_SM;
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::Vec2::splat(SOFTWARE_UPDATE_ICON),
-                    egui::Sense::hover(),
-                );
-                crate::icons::paint(ui, Icon::Check, rect, tokens.success);
-                let response = ui.add(
-                    egui::Label::new(egui::RichText::new(text).color(tokens.success))
-                        .selectable(false)
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                );
-                crate::widget_record::record_widget("software_update_status", &response);
-            } else {
-                let kind = if matches!(row, UpdateRow::Failed(_)) {
-                    PillKind::Danger
-                } else if row.spinner() {
-                    PillKind::Busy
+    ui.horizontal_top(|ui| {
+        let status = ui.allocate_ui_with_layout(
+            egui::Vec2::new(status_width, crate::theme::CONTROL_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+                if matches!(row, UpdateRow::UpToDate) {
+                    let tokens = crate::theme::tokens(ui.ctx());
+                    ui.spacing_mut().item_spacing.x = crate::theme::SPACE_SM;
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::Vec2::splat(SOFTWARE_UPDATE_ICON),
+                        egui::Sense::hover(),
+                    );
+                    crate::icons::paint(ui, Icon::Check, rect, tokens.success);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).color(tokens.success))
+                            .wrap_mode(egui::TextWrapMode::Wrap)
+                            .selectable(false),
+                    )
                 } else {
-                    PillKind::Neutral
-                };
-                let response = crate::widgets::status_pill(ui, kind, &text);
-                crate::widget_record::record_widget("software_update_status", &response);
-            }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (key, label) = match row.button() {
-                    UpdateRowButton::Check => ("software_update_check", "Check for Updates"),
-                    UpdateRowButton::Install => ("software_update_install", "Install and Relaunch"),
-                };
-                let kind = if row.primary() {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Default
-                };
-                if enabled_button(ui, key, row.enabled(), kind, label).clicked() {
-                    *action = match row.button() {
-                        UpdateRowButton::Check => PrefsAction::CheckForUpdates,
-                        UpdateRowButton::Install => PrefsAction::InstallAndRelaunch,
+                    let kind = if matches!(row, UpdateRow::Failed(_)) {
+                        PillKind::Danger
+                    } else if row.spinner() {
+                        PillKind::Busy
+                    } else {
+                        PillKind::Neutral
                     };
+                    crate::widgets::status_pill_wrapped(ui, kind, &text, status_width)
                 }
-            });
-        },
-    );
+            },
+        );
+        crate::widget_record::record_widget("software_update_status", &status.inner);
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let kind = if row.primary() {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Default
+            };
+            if enabled_button(ui, key, row.enabled(), kind, label).clicked() {
+                *action = match row.button() {
+                    UpdateRowButton::Check => PrefsAction::CheckForUpdates,
+                    UpdateRowButton::Install => PrefsAction::InstallAndRelaunch,
+                };
+            }
+        });
+    });
 }
 
 fn draw_overwrite_dialog(

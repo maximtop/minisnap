@@ -819,6 +819,11 @@ impl WindowHost {
         self.windows.keys().copied().collect()
     }
 
+    /// Whether the host still owns this window.
+    pub fn has_window(&self, window_id: WindowId) -> bool {
+        self.windows.contains_key(&window_id)
+    }
+
     /// What closing every window for an install would lose.
     pub fn update_window_summary(&self) -> InstallContext {
         summarize_contents(self.windows.values().map(|managed| &managed.content))

@@ -151,34 +151,6 @@ pub fn confirm_discard_recording(parent: &winit::window::Window) -> bool {
     }
 }
 
-/// Ask whether to install a verified update and relaunch minisnap now.
-///
-/// The alert is unparented, so rfd shows it over any application with the
-/// calling bundle's icon. `offer_install` is false while a recording runs; the
-/// alert then explains that the update installs once minisnap is idle and
-/// offers only **Later**.
-pub fn confirm_install_update(title: &str, body: &str, offer_install: bool) -> bool {
-    let buttons = if offer_install {
-        rfd::MessageButtons::OkCancelCustom("Install Now".to_string(), "Later".to_string())
-    } else {
-        rfd::MessageButtons::OkCustom("Later".to_string())
-    };
-    let result = rfd::MessageDialog::new()
-        .set_title(title)
-        .set_description(body)
-        .set_buttons(buttons)
-        .show();
-
-    if !offer_install {
-        return false;
-    }
-    match result {
-        rfd::MessageDialogResult::Ok => true,
-        rfd::MessageDialogResult::Custom(label) => label == "Install Now",
-        _ => false,
-    }
-}
-
 /// Convert a texture source for egui and report the result to its window.
 pub fn execute_document_texture(
     window_id: WindowId,

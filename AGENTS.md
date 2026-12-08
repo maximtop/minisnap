@@ -771,12 +771,12 @@ Rules:
 - A failure in a background task is reported twice: to the user through an
   `AppEvent`, and to the log through `tracing`. Never drop it.
 - `unsafe` is limited to the CoreGraphics permission query and request in
-  `capture.rs`, the documented AppKit pointer and `superview()` access and
-  Metal surface setup in `macos.rs`, and the `objc2`/`block2` calls in
-  `media/player.rs` and `media/thumbnails.rs`. Any new `unsafe` block needs a
-  `// SAFETY:` comment, and `unsafe` inside an `unsafe fn` must be explicit
-  (`unsafe_op_in_unsafe_fn`). Workers never receive a player, a window, or an
-  AppKit object.
+  `capture.rs`, the documented AppKit pointer and `superview()` access, Metal
+  surface setup, and the update alert's icon assignment in `macos.rs`, and the
+  `objc2`/`block2` calls in `media/player.rs` and `media/thumbnails.rs`. Any new
+  `unsafe` block needs a `// SAFETY:` comment, and `unsafe` inside an `unsafe fn`
+  must be explicit (`unsafe_op_in_unsafe_fn`). Workers never receive a player, a
+  window, or an AppKit object.
 - Name constants for every magic number: limits, timeouts, sizes, default
   shortcuts.
 - Use `tracing` macros with structured fields

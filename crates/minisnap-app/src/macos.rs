@@ -7,11 +7,12 @@ use minisnap_core::recording::ScreenRect;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent,
-    NSRunningApplication, NSScreen, NSStatusWindowLevel, NSView, NSWindow, NSWindowButton,
-    NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationActivationOptions,
+    NSApplicationActivationPolicy, NSEvent, NSRunningApplication, NSScreen, NSStatusWindowLevel,
+    NSView, NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowSharingType,
+    NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSArray, NSBundle, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CAAutoresizingMask, CAMetalLayer};
 use tray_icon::menu::accelerator::{Accelerator, Modifiers};
 use tray_icon::menu::{IsMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
@@ -43,6 +44,42 @@ const TRAY_TOOLTIP: &str = "Minisnap";
 /// `OnceCell`, so this first call wins and every later install is ignored.
 fn discard_tray_events() {
     TrayIconEvent::set_event_handler(Some(|_| {}));
+}
+
+/// Ask whether to install a verified update and relaunch minisnap now.
+///
+/// rfd shows an unparented message dialog as a system user notification with
+/// the generic caution icon, so this alert is a plain `NSAlert` that carries
+/// the running bundle's icon. `offer_install` is false while a recording runs;
+/// the alert then explains that the update installs once minisnap is idle and
+/// offers only **Later**.
+pub fn confirm_install_update(title: &str, body: &str, offer_install: bool) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        tracing::error!("the install alert was not opened on the main thread");
+        return false;
+    };
+
+    let alert = NSAlert::new(mtm);
+    alert.setAlertStyle(NSAlertStyle::Informational);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(body));
+    alert.addButtonWithTitle(&NSString::from_str(if offer_install {
+        "Install Now"
+    } else {
+        "Later"
+    }));
+    if offer_install {
+        alert.addButtonWithTitle(&NSString::from_str("Later"));
+    }
+
+    let bundle_path = NSBundle::mainBundle().bundlePath();
+    let icon = NSWorkspace::sharedWorkspace().iconForFile(&bundle_path);
+    // SAFETY: setIcon only retains the image for the alert's lifetime, and the
+    // alert runs modally on the main thread.
+    unsafe { alert.setIcon(Some(&icon)) };
+
+    let response = alert.runModal();
+    offer_install && response == NSAlertFirstButtonReturn
 }
 
 /// Return the activation policy a visibility needs, or `None` when the app

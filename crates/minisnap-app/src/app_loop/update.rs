@@ -120,7 +120,7 @@ impl AppState {
         };
 
         macos::activate_app();
-        if runtime::confirm_install_update(&dialog.title, &dialog.body, dialog.offer_install) {
+        if macos::confirm_install_update(&dialog.title, &dialog.body, dialog.offer_install) {
             self.begin_install_now();
         } else {
             tracing::debug!(?origin, "the install was postponed");

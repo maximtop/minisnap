@@ -1943,6 +1943,29 @@ fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
             );
         }
 
+        state.update_row = UpdateRow::Ready("0.1.0-nightly.20261208.1".to_string());
+        for _ in 0..2 {
+            run_frame_with_screen(&ctx, [width, PREFS_SCREEN[1]], Vec::new(), |ctx| {
+                let _ = draw_prefs_ui(ctx, &mut state);
+            });
+        }
+        let shapes = frame_shapes_with_screen(&ctx, [width, PREFS_SCREEN[1]], Vec::new(), |ctx| {
+            let _ = draw_prefs_ui(ctx, &mut state);
+        });
+        let long_status = find_text_shape(&shapes, |shape| {
+            shape.galley.text() == "Version 0.1.0-nightly.20261208.1 is ready"
+        })
+        .expect("the long update status is painted");
+        let status_right = long_status.pos.x + long_status.galley.size().x;
+        let install = widget_rect("software_update_install")
+            .expect("the Install and Relaunch button is recorded");
+        assert!(
+            status_right <= install.left(),
+            "a long nightly status must wrap left of the button at {width} pt: \
+             right {status_right} vs left {}",
+            install.left()
+        );
+
         #[cfg(feature = "gdrive")]
         {
             let upload = widget_rect("upload_group").expect("the Upload group is recorded");

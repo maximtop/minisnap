@@ -31,6 +31,13 @@ impl ApplicationHandler<AppEvent> for AppState {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        if !self.window_host.has_window(window_id) {
+            tracing::debug!(
+                window_id = ?window_id,
+                "a window event arrived after its window closed"
+            );
+            return;
+        }
         let outcome = self.window_host.handle_window_event(window_id, &event);
         if outcome.close_requested {
             if self.window_host.onboarding_state_mut(window_id).is_some() {

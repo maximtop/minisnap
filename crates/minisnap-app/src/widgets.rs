@@ -1053,6 +1053,31 @@ pub enum PillKind {
 
 /// Draw a dot and a line of status text as one unit.
 pub fn status_pill(ui: &mut egui::Ui, kind: PillKind, text: &str) -> egui::Response {
+    ui.horizontal(|ui| pill_contents(ui, kind, text, egui::TextWrapMode::Extend))
+        .response
+}
+
+/// Draw a status pill whose label wraps inside `width` and report its text.
+///
+/// Use it in a form row where a trailing control keeps the rest of the row.
+pub fn status_pill_wrapped(
+    ui: &mut egui::Ui,
+    kind: PillKind,
+    text: &str,
+    width: f32,
+) -> egui::Response {
+    ui.set_max_width(width);
+    ui.horizontal_top(|ui| pill_contents(ui, kind, text, egui::TextWrapMode::Wrap))
+        .inner
+}
+
+/// Paint a pill's dot or spinner and its label in the current row.
+fn pill_contents(
+    ui: &mut egui::Ui,
+    kind: PillKind,
+    text: &str,
+    wrap_mode: egui::TextWrapMode,
+) -> egui::Response {
     let tokens = theme::tokens(ui.ctx());
     let (dot, text_color) = match kind {
         PillKind::Neutral => (tokens.muted, tokens.fg),
@@ -1061,27 +1086,24 @@ pub fn status_pill(ui: &mut egui::Ui, kind: PillKind, text: &str) -> egui::Respo
         PillKind::Busy => (tokens.muted, tokens.fg),
     };
 
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = PILL_GAP;
-        if matches!(kind, PillKind::Busy) {
-            ui.add(
-                egui::Spinner::new()
-                    .size(PILL_SPINNER_SIZE)
-                    .color(tokens.muted),
-            );
-        } else {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(PILL_DOT_SIZE), Sense::hover());
-            ui.painter()
-                .circle_filled(rect.center(), PILL_DOT_SIZE / 2.0, dot);
-        }
-
+    ui.spacing_mut().item_spacing.x = PILL_GAP;
+    if matches!(kind, PillKind::Busy) {
         ui.add(
-            egui::Label::new(egui::RichText::new(text).color(text_color))
-                .wrap_mode(egui::TextWrapMode::Extend)
-                .selectable(false),
-        )
-    })
-    .response
+            egui::Spinner::new()
+                .size(PILL_SPINNER_SIZE)
+                .color(tokens.muted),
+        );
+    } else {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(PILL_DOT_SIZE), Sense::hover());
+        ui.painter()
+            .circle_filled(rect.center(), PILL_DOT_SIZE / 2.0, dot);
+    }
+
+    ui.add(
+        egui::Label::new(egui::RichText::new(text).color(text_color))
+            .wrap_mode(wrap_mode)
+            .selectable(false),
+    )
 }
 
 /// Draw a status pill whose label stays inside `width` and can be selected.
