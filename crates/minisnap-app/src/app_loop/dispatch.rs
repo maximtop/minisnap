@@ -345,7 +345,7 @@ impl ApplicationHandler<AppEvent> for AppState {
             #[cfg(feature = "gdrive")]
             AppEvent::GDriveAuthFinished { result } => self.finish_gdrive_auth(result),
             AppEvent::HostKeyPromptRequested { status, reply } => {
-                if self.is_handing_off() {
+                if self.update.helper_starting || self.relaunch_in_flight {
                     tracing::debug!("a host key prompt was cancelled while the app hands off");
                     drop(reply);
                     return;

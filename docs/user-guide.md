@@ -191,14 +191,14 @@ minisnap checks for updates 30 seconds after launch and every six hours.
 Choose **Check for Updates** in the menu bar to check immediately. minisnap
 verifies the SHA-256 digest, team signature, and notarization.
 
-When nothing would be lost, the update installs and minisnap relaunches. When
-open images, result windows, or unsaved Preferences changes would close, an
-alert lists them and offers **Install Now** and **Later**. **Install Now**
-closes every window without asking, waits for a running capture, recording,
-export, upload, or copy to finish, then installs. While a recording runs, the
-alert says the update installs by itself once minisnap is idle and offers only
-**Later**. While an update waits, the menu bar item reads **Install Update...**
-and opens the same alert.
+When nothing would be lost, the update installs right away. Otherwise an alert
+shows when open images, result windows, or unsaved Preferences changes would
+close, or when work is running, and offers **Install Now** and **Later**.
+**Install Now** closes the windows without asking and installs once running
+work finishes. While a capture, clipboard read, or recording is in flight, the
+alert asks to finish it and offers only **Later**; the update then installs by
+itself once minisnap is idle. While an update waits, the menu bar item reads
+**Install Update...** and opens the same alert.
 
 Preferences, General tab, shows the update state in the **Software update**
 row. **Check for Updates** checks there and reports only in that row;

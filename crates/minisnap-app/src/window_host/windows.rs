@@ -824,6 +824,13 @@ impl WindowHost {
         self.windows.contains_key(&window_id)
     }
 
+    /// Whether this window shows the Server Host Key prompt.
+    pub fn is_host_key_prompt(&self, window_id: WindowId) -> bool {
+        self.windows
+            .get(&window_id)
+            .is_some_and(|managed| matches!(&managed.content, WindowContent::HostKeyPrompt(_)))
+    }
+
     /// What closing every window for an install would lose.
     pub fn update_window_summary(&self) -> InstallContext {
         summarize_contents(self.windows.values().map(|managed| &managed.content))

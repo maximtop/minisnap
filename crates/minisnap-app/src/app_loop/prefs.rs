@@ -93,7 +93,7 @@ impl AppState {
             effective,
         );
         state.running_version = self.running_version_label();
-        state.update_row = self.update.row(&self.busy);
+        state.update_row = self.update.row();
 
         match self.window_host.open_preferences(event_loop, state) {
             Ok(_) => {

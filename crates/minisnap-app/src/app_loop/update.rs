@@ -48,11 +48,6 @@ impl AppState {
                     update_state::report_unavailable(self.notifier.as_ref());
                 }
             }
-            CheckAction::ReportPending => {
-                if origin == CheckOrigin::Tray {
-                    self.request_install(CheckOrigin::Tray);
-                }
-            }
             CheckAction::JoinManual { phase } => {
                 self.update.mark_manual(origin);
                 if origin == CheckOrigin::Tray
@@ -64,7 +59,9 @@ impl AppState {
                     );
                 }
             }
-            CheckAction::WaitForDiscovery => self.update.manual_after_init = Some(origin),
+            CheckAction::WaitForDiscovery => {
+                self.update.manual_after_init = self.update.manual_after_init.max(Some(origin));
+            }
             CheckAction::Start => {
                 let Some(current) = self.update.build.as_ref().map(|build| build.version) else {
                     return;
@@ -92,10 +89,6 @@ impl AppState {
 
     /// Handle the tray item: install a waiting update, or check for one.
     pub(super) fn handle_update_menu(&mut self) {
-        if self.is_handing_off() {
-            tracing::debug!("the update item is ignored while the app hands off");
-            return;
-        }
         if self.update.pending.is_some() {
             self.request_install(CheckOrigin::Tray);
         } else {
@@ -105,6 +98,13 @@ impl AppState {
 
     /// Install a verified update, asking first when closing loses something.
     pub(super) fn request_install(&mut self, origin: CheckOrigin) {
+        if self.is_handing_off() {
+            tracing::debug!(
+                ?origin,
+                "the install request is ignored while the app hands off"
+            );
+            return;
+        }
         let (Some(_), Some(version)) = (self.update.pending.as_ref(), self.update.pending_version)
         else {
             tracing::debug!(?origin, "no verified update is ready to install");
@@ -128,9 +128,15 @@ impl AppState {
     }
 
     /// Close every window without a prompt and hand off once the work settles.
+    ///
+    /// The Server Host Key prompt stays open so an upload that waits on it is
+    /// not cancelled.
     fn begin_install_now(&mut self) {
         self.update.installing = true;
         for window_id in self.window_host.window_ids() {
+            if self.window_host.is_host_key_prompt(window_id) {
+                continue;
+            }
             self.close_window_now(window_id);
         }
         self.maybe_install_update();
@@ -275,8 +281,9 @@ impl AppState {
                 self.update.pending_version = pending_version;
                 match origin {
                     CheckOrigin::Tray => self.request_install(CheckOrigin::Tray),
-                    CheckOrigin::Preferences => {}
-                    CheckOrigin::Automatic => self.maybe_install_update(),
+                    CheckOrigin::Preferences | CheckOrigin::Automatic => {
+                        self.maybe_install_update()
+                    }
                 }
             }
             Err(err) => {
@@ -334,7 +341,7 @@ impl AppState {
         if let Some(tray) = self._tray.as_mut() {
             tray.set_update_ready(ready);
         }
-        let row = self.update.row(&self.busy);
+        let row = self.update.row();
         self.window_host.set_update_row(row);
     }
 

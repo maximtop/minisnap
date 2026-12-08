@@ -491,9 +491,17 @@ fn save_status_pill(status: PrefsSaveStatus) -> (PillKind, &'static str) {
 fn draw_software_update(ui: &mut egui::Ui, state: &PrefsState, action: &mut PrefsAction) {
     let row = &state.update_row;
     let text = row.text();
-    let (key, label) = match row.button() {
-        UpdateRowButton::Check => ("software_update_check", "Check for Updates"),
-        UpdateRowButton::Install => ("software_update_install", "Install and Relaunch"),
+    let (key, label, install_action) = match row.button() {
+        UpdateRowButton::Check => (
+            "software_update_check",
+            "Check for Updates",
+            PrefsAction::CheckForUpdates,
+        ),
+        UpdateRowButton::Install => (
+            "software_update_install",
+            "Install and Relaunch",
+            PrefsAction::InstallAndRelaunch,
+        ),
     };
     let gap = crate::theme::SPACE_SM;
     let width = ui.available_width().max(0.0);
@@ -538,10 +546,7 @@ fn draw_software_update(ui: &mut egui::Ui, state: &PrefsState, action: &mut Pref
                 ButtonKind::Default
             };
             if enabled_button(ui, key, row.enabled(), kind, label).clicked() {
-                *action = match row.button() {
-                    UpdateRowButton::Check => PrefsAction::CheckForUpdates,
-                    UpdateRowButton::Install => PrefsAction::InstallAndRelaunch,
-                };
+                *action = install_action;
             }
         });
     });

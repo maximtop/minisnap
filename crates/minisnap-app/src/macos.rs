@@ -63,19 +63,19 @@ pub fn confirm_install_update(title: &str, body: &str, offer_install: bool) -> b
     alert.setAlertStyle(NSAlertStyle::Informational);
     alert.setMessageText(&NSString::from_str(title));
     alert.setInformativeText(&NSString::from_str(body));
-    alert.addButtonWithTitle(&NSString::from_str(if offer_install {
-        "Install Now"
+    let later = if offer_install {
+        alert.addButtonWithTitle(&NSString::from_str("Install Now"));
+        alert.addButtonWithTitle(&NSString::from_str("Later"))
     } else {
-        "Later"
-    }));
-    if offer_install {
-        alert.addButtonWithTitle(&NSString::from_str("Later"));
-    }
+        alert.addButtonWithTitle(&NSString::from_str("Later"))
+    };
+    later.setKeyEquivalent(&NSString::from_str("\u{1b}"));
 
     let bundle_path = NSBundle::mainBundle().bundlePath();
     let icon = NSWorkspace::sharedWorkspace().iconForFile(&bundle_path);
-    // SAFETY: setIcon only retains the image for the alert's lifetime, and the
-    // alert runs modally on the main thread.
+    // SAFETY: `iconForFile` returns a retained, non-null NSImage, so `setIcon`
+    // always receives `Some`. It retains the image for the alert's lifetime,
+    // and the alert runs modally on the main thread.
     unsafe { alert.setIcon(Some(&icon)) };
 
     let response = alert.runModal();
@@ -822,7 +822,7 @@ pub fn create_tray_icon(hotkeys: &HotkeyConfig, ids: &MenuIds) -> Result<TrayCon
     let preferences = MenuItem::with_id(ids.preferences.clone(), "Preferences...", true, None);
     let check_for_updates = MenuItem::with_id(
         ids.check_for_updates.clone(),
-        "Check for Updates",
+        update_menu_label(false),
         true,
         None,
     );

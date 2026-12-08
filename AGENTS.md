@@ -543,13 +543,14 @@ minisnap is a long-lived menu bar process. Design for that:
   Otherwise a native alert titled `minisnap {version} is ready` lists the
   images, result windows, and unsaved Preferences changes that close, and,
   when work runs, says that minisnap relaunches when the current work
-  finishes; it offers **Install Now** and **Later**. While a recording runs the
-  alert offers only **Later** and says the update installs once minisnap is
-  idle. **Install Now** sets `installing`, closes every window through
-  `close_window_now` (no discard prompt; keeps the last document and tool
-  defaults), and waits for busy work like the idle gate. `installing` is the
-  third handoff cause beside `helper_starting` and `relaunch_in_flight`, so it
-  blocks new windows and work; Quit abandons it. While a verified update is
+  finishes; it offers **Install Now** and **Later**. While a capture, clipboard
+  read, or recording runs the alert asks to finish it and offers only
+  **Later**; the update then installs once minisnap is idle. **Install Now**
+  sets `installing`, closes every window except the Server Host Key prompt
+  through `close_window_now` (no discard prompt; keeps the last document and
+  tool defaults), and waits for busy work like the idle gate. `installing` is
+  the third handoff cause beside `helper_starting` and `relaunch_in_flight`, so
+  it blocks new windows and work; Quit abandons it. While a verified update is
   pending the tray item reads **Install Update...** and opens the same alert.
   A check started in Preferences reports only in the **Software update** row on
   the General tab, which offers **Check for Updates** or **Install and

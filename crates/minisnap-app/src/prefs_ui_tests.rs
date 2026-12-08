@@ -1830,27 +1830,6 @@ fn test_general_tab_software_update_row_offers_install() {
 }
 
 #[test]
-fn test_general_tab_software_update_row_disables_while_work_runs() {
-    let ctx = egui::Context::default();
-    let mut state = prefs_state();
-    state.update_row = UpdateRow::InstallsWhenIdle;
-
-    let texts = frame_texts(&ctx, Vec::new(), |ctx| {
-        let _ = draw_prefs_ui(ctx, &mut state);
-    });
-    assert!(
-        texts
-            .iter()
-            .any(|text| text == "Installs when the current work finishes"),
-        "the row must say the install waits: {texts:?}"
-    );
-    assert!(
-        !widget_enabled("software_update_install").unwrap_or(true),
-        "the install button stays disabled while the work runs"
-    );
-}
-
-#[test]
 fn test_general_tab_software_update_row_reports_up_to_date_and_errors() {
     let ctx = egui::Context::default();
     let mut state = prefs_state();

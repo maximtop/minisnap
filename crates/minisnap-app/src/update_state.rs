@@ -23,25 +23,24 @@ const CHECK_FOR_UPDATES_LABEL: &str = "Check for Updates";
 /// Dialog line that names the busy work delaying the install.
 const WORK_WAITING_BODY: &str = "minisnap relaunches when the current work finishes";
 
-/// Preferences row text while an install waits for busy work.
-const WORK_WAITING_ROW: &str = "Installs when the current work finishes";
-
 /// Dialog line used when the closing windows lose nothing listed.
 const CLOSE_AND_RELAUNCH_BODY: &str = "minisnap closes its windows and relaunches";
 
-/// Dialog line shown while a recording blocks the install.
-const RECORDING_BODY: &str =
-    "Stop the recording to install the update. It installs by itself once minisnap is idle.";
+/// Dialog line shown while a capture, clipboard read, or recording runs.
+const CAPTURE_BODY: &str = "Finish the capture or recording to install the update. It installs by itself once minisnap is idle.";
 
 /// Who asked for an update check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Ordered by how strongly an origin owns a check: a later request takes over
+/// only from a weaker one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CheckOrigin {
     /// The scheduled or configuration-triggered check.
     Automatic,
-    /// The menu bar item.
-    Tray,
     /// The **Check for Updates** button in Preferences.
     Preferences,
+    /// The menu bar item.
+    Tray,
 }
 
 impl CheckOrigin {
@@ -100,6 +99,11 @@ impl BusyWork {
     /// Mark a clipboard read result as handled.
     pub(crate) fn finish_clipboard_read(&mut self) {
         self.clipboard_reads = self.clipboard_reads.saturating_sub(1);
+    }
+
+    /// Whether a clipboard read is already running.
+    pub(crate) fn has_clipboard_read(&self) -> bool {
+        self.clipboard_reads > 0
     }
 
     /// Mark an upload as started.
@@ -231,10 +235,10 @@ pub(crate) fn install_dialog(
 ) -> Option<InstallDialog> {
     let title = format!("minisnap {version} is ready");
 
-    if busy.has_recording() {
+    if busy.has_capture() || busy.has_clipboard_read() || busy.has_recording() {
         return Some(InstallDialog {
             title,
-            body: RECORDING_BODY.to_string(),
+            body: CAPTURE_BODY.to_string(),
             offer_install: false,
         });
     }
@@ -316,8 +320,6 @@ pub(crate) enum UpdateRow {
     UpToDate,
     /// A verified update waits for the user.
     Ready(String),
-    /// An install was chosen and waits for the current work to finish.
-    InstallsWhenIdle,
     /// The last check or download failed.
     Failed(String),
     /// This build cannot install updates.
@@ -333,7 +335,6 @@ impl UpdateRow {
             Self::Downloading(version) => format!("Downloading {version}…"),
             Self::UpToDate => "Minisnap is up to date".to_string(),
             Self::Ready(version) => format!("Version {version} is ready"),
-            Self::InstallsWhenIdle => WORK_WAITING_ROW.to_string(),
             Self::Failed(error) => format!("Update check failed: {error}"),
             Self::Unavailable => "Updates are unavailable for this build".to_string(),
         }
@@ -342,7 +343,7 @@ impl UpdateRow {
     /// The single button shown right of the status text.
     pub(crate) fn button(&self) -> UpdateRowButton {
         match self {
-            Self::Ready(_) | Self::InstallsWhenIdle => UpdateRowButton::Install,
+            Self::Ready(_) => UpdateRowButton::Install,
             _ => UpdateRowButton::Check,
         }
     }
@@ -375,8 +376,6 @@ pub(crate) enum CheckAction {
     ReportFailedDiscovery { error: String },
     /// A manual check found that this build cannot install updates.
     ReportUnavailable,
-    /// A manual check found an update already waiting to install.
-    ReportPending,
     /// A manual check joined the request in flight.
     JoinManual { phase: CheckPhase },
     /// A manual check arrived before startup discovery finished.
@@ -419,11 +418,7 @@ pub(crate) fn check_action(
     }
 
     if pending {
-        return if manual {
-            CheckAction::ReportPending
-        } else {
-            CheckAction::Ignore
-        };
+        return CheckAction::Ignore;
     }
 
     if let Some(active) = active {
@@ -536,22 +531,19 @@ impl UpdateState {
 
     /// Mark the request in flight as user-requested and report its phase.
     ///
-    /// An automatic request takes the given origin. A request the user already
-    /// owns keeps it, so the first manual origin wins.
+    /// Tray outranks Preferences, which outranks Automatic, so a later weaker
+    /// request never downgrades the origin.
     pub(crate) fn mark_manual(&mut self, origin: CheckOrigin) -> Option<CheckPhase> {
         let active = self.active.as_mut()?;
-        if active.origin == CheckOrigin::Automatic {
+        if origin > active.origin {
             active.origin = origin;
         }
         Some(active.phase)
     }
 
     /// The status Preferences shows for this state.
-    pub(crate) fn row(&self, busy: &BusyWork) -> UpdateRow {
+    pub(crate) fn row(&self) -> UpdateRow {
         if self.pending.is_some() {
-            if self.installing && busy.in_flight() > 0 {
-                return UpdateRow::InstallsWhenIdle;
-            }
             let version = self
                 .pending_version
                 .as_ref()

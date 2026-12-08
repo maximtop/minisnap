@@ -74,11 +74,13 @@ fn test_busy_work_counts_each_job() {
         if cfg!(feature = "gdrive") { 8 } else { 7 }
     );
     assert!(busy.has_capture());
+    assert!(busy.has_clipboard_read());
     assert!(busy.has_recording());
 
     busy.finish_capture();
     assert!(!busy.has_capture());
     busy.finish_clipboard_read();
+    assert!(!busy.has_clipboard_read());
     busy.finish_upload();
     busy.finish_copy();
     busy.finish_recording();
@@ -116,7 +118,7 @@ fn test_manual_check_marks_a_preparing_request_manual() {
 }
 
 #[test]
-fn test_check_origin_join_keeps_the_first_manual_origin() {
+fn test_mark_manual_keeps_the_strongest_origin() {
     let version = test_version("0.2.0");
     let mut state = UpdateState {
         active: Some(ActiveCheck {
@@ -134,7 +136,19 @@ fn test_check_origin_join_keeps_the_first_manual_origin() {
     assert_eq!(
         state.active.expect("the request stays active").origin,
         CheckOrigin::Tray,
-        "a second manual origin must not replace the first"
+        "a later Preferences request must not downgrade the tray origin"
+    );
+
+    state.active = Some(ActiveCheck {
+        id: 3,
+        origin: CheckOrigin::Preferences,
+        phase: CheckPhase::Preparing { version },
+    });
+    state.mark_manual(CheckOrigin::Tray);
+    assert_eq!(
+        state.active.expect("the request stays active").origin,
+        CheckOrigin::Tray,
+        "a later Tray request must upgrade the Preferences origin"
     );
 }
 
@@ -239,7 +253,7 @@ fn test_check_action_covers_every_branch() {
             None,
             CheckOrigin::Tray
         ),
-        CheckAction::ReportPending
+        CheckAction::Ignore
     );
     assert_eq!(
         check_action(
@@ -389,7 +403,7 @@ fn test_manual_check_notifies_each_outcome() {
 }
 
 #[test]
-fn test_check_action_preferences_origin_reports_without_notifying() {
+fn test_report_check_result_notifies_only_for_the_tray() {
     let notifier = MockNotifier::new();
 
     report_check_result(CheckOrigin::Preferences, &Ok(None), &notifier);
@@ -601,10 +615,40 @@ fn test_install_dialog_offers_only_later_while_recording() {
         .expect("a recording opens the dialog");
 
     assert_eq!(dialog.title, "minisnap 0.2.0 is ready");
-    assert_eq!(dialog.body, RECORDING_BODY);
+    assert_eq!(dialog.body, CAPTURE_BODY);
     assert!(
         !dialog.offer_install,
         "a recording must not offer Install Now"
+    );
+}
+
+#[test]
+fn test_install_dialog_offers_only_later_while_capture_runs() {
+    let mut busy = BusyWork::default();
+    busy.start_capture();
+
+    let dialog = install_dialog("0.2.0", &InstallContext::default(), &busy)
+        .expect("a running capture opens the dialog");
+
+    assert_eq!(dialog.body, CAPTURE_BODY);
+    assert!(
+        !dialog.offer_install,
+        "a capture must not offer Install Now"
+    );
+}
+
+#[test]
+fn test_install_dialog_offers_only_later_while_clipboard_read_runs() {
+    let mut busy = BusyWork::default();
+    busy.start_clipboard_read();
+
+    let dialog = install_dialog("0.2.0", &InstallContext::default(), &busy)
+        .expect("a running clipboard read opens the dialog");
+
+    assert_eq!(dialog.body, CAPTURE_BODY);
+    assert!(
+        !dialog.offer_install,
+        "a clipboard read must not offer Install Now"
     );
 }
 
@@ -666,13 +710,12 @@ fn test_install_dialog_mentions_waiting_while_work_runs() {
 
 #[test]
 fn test_update_row_covers_each_state() {
-    let mut busy = BusyWork::default();
     let mut state = UpdateState::default();
-    assert_eq!(state.row(&busy), UpdateRow::NotChecked);
-    assert_eq!(state.row(&busy).text(), "Not checked yet");
-    assert_eq!(state.row(&busy).button(), UpdateRowButton::Check);
-    assert!(state.row(&busy).enabled());
-    assert!(!state.row(&busy).spinner());
+    assert_eq!(state.row(), UpdateRow::NotChecked);
+    assert_eq!(state.row().text(), "Not checked yet");
+    assert_eq!(state.row().button(), UpdateRowButton::Check);
+    assert!(state.row().enabled());
+    assert!(!state.row().spinner());
 
     let version = test_version("0.2.0");
     state.build = Some(test_build(true));
@@ -681,7 +724,7 @@ fn test_update_row_covers_each_state() {
         origin: CheckOrigin::Tray,
         phase: CheckPhase::Checking,
     });
-    let row = state.row(&busy);
+    let row = state.row();
     assert_eq!(row, UpdateRow::Checking);
     assert!(row.spinner());
     assert!(!row.enabled());
@@ -691,18 +734,18 @@ fn test_update_row_covers_each_state() {
         origin: CheckOrigin::Tray,
         phase: CheckPhase::Preparing { version },
     });
-    let row = state.row(&busy);
+    let row = state.row();
     assert_eq!(row, UpdateRow::Downloading("0.2.0".to_string()));
     assert_eq!(row.text(), "Downloading 0.2.0…");
 
     state.active = None;
     state.last_check = Some(CheckOutcome::UpToDate);
-    let row = state.row(&busy);
+    let row = state.row();
     assert_eq!(row, UpdateRow::UpToDate);
     assert_eq!(row.text(), "Minisnap is up to date");
 
     state.last_check = Some(CheckOutcome::Failed("offline".to_string()));
-    let row = state.row(&busy);
+    let row = state.row();
     assert_eq!(row.text(), "Update check failed: offline");
     assert!(!row.spinner());
 
@@ -717,25 +760,16 @@ fn test_update_row_covers_each_state() {
         stage.clone(),
     ));
     state.pending_version = Some(version);
-    let row = state.row(&busy);
+    let row = state.row();
     assert_eq!(row, UpdateRow::Ready("0.2.0".to_string()));
     assert_eq!(row.button(), UpdateRowButton::Install);
     assert!(row.primary());
     assert!(row.enabled());
 
-    state.installing = true;
-    busy.start_capture();
-    let row = state.row(&busy);
-    assert_eq!(row, UpdateRow::InstallsWhenIdle);
-    assert_eq!(row.text(), "Installs when the current work finishes");
-    assert!(!row.enabled(), "the button waits for the work to finish");
-    busy.finish_capture();
-
     state.pending = None;
-    state.installing = false;
     state.build = Some(test_build(false));
-    assert_eq!(state.row(&busy), UpdateRow::Unavailable);
-    assert!(!state.row(&busy).enabled());
+    assert_eq!(state.row(), UpdateRow::Unavailable);
+    assert!(!state.row().enabled());
 
     let _ = std::fs::remove_dir_all(&root);
 }
