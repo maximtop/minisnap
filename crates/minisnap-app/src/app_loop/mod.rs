@@ -40,7 +40,9 @@ use crate::macos::{
 };
 use crate::onboarding_state::{self, LaunchDecision};
 use crate::recording_state::{RecordingEvent, RecordingSessionId, RecordingState};
-use crate::runtime::{self, AsyncRuntime, ExportControl, RecordingControl, SaveQueue};
+use crate::runtime::{
+    self, AsyncRuntime, CopyOrder, CopySequence, ExportControl, RecordingControl, SaveQueue,
+};
 use crate::update_state::{BusyWork, UpdateState};
 use crate::window_host::{DockIconTracker, WindowHost};
 
@@ -85,6 +87,10 @@ pub struct AppState {
     /// Captures, clipboard reads, recordings, exports, and uploads that must
     /// finish before install.
     busy: BusyWork,
+    /// Next number a copy request takes at the pasteboard.
+    copy_sequence: CopySequence,
+    /// Turn order every copy worker shares.
+    copy_order: Arc<CopyOrder>,
     /// Where the recording flow stands.
     recording_state: RecordingState,
     /// Counter behind every [`RecordingSessionId`] this process hands out.
@@ -178,6 +184,8 @@ impl AppState {
             hotkey_bindings: Arc::new(Mutex::new(empty_hotkey_bindings())),
             initialized: false,
             busy: BusyWork::default(),
+            copy_sequence: CopySequence::FIRST,
+            copy_order: Arc::new(CopyOrder::new()),
             recording_state: RecordingState::Idle,
             recording_counter: 0,
             recording: None,

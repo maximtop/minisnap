@@ -100,6 +100,17 @@ pub enum CaptureResult {
     Failed(String),
 }
 
+/// How one copy request ended.
+#[derive(Debug)]
+pub enum CopyOutcome {
+    /// The document reached the clipboard.
+    Copied,
+    /// The copy failed, with the reason to show in the editor.
+    Failed(String),
+    /// A newer copy took its turn at the pasteboard first.
+    Superseded,
+}
+
 /// Result of a recording worker that left a file worth showing.
 #[derive(Debug)]
 pub struct FinishedRecording {
@@ -121,12 +132,11 @@ pub enum AppEvent {
         message: String,
         is_error: bool,
     },
-    /// A Copy finished; its status goes to the editor like a `StatusMessage`,
-    /// and it also ends the Copy that holds back an update install.
+    /// A Copy finished; its outcome goes to the editor, and it ends the Copy
+    /// that holds back an update install.
     CopyFinished {
         window_id: WindowId,
-        message: String,
-        is_error: bool,
+        outcome: CopyOutcome,
     },
     DocumentTextureFinished {
         window_id: WindowId,

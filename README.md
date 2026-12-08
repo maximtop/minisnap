@@ -23,6 +23,10 @@ enable minisnap in System Settings, and click **Relaunch minisnap**.
 minisnap remembers your annotation tool sizes and color between editor
 windows and after you quit.
 
+Turn on **After capture** on the General tab of **Preferences...** and click
+**Save** to copy each new screenshot to the clipboard as captured, before you
+add markup. `⌘C` still copies the annotated image.
+
 **Open Last Image** in the menu bar reopens the most recently closed editor's
 image with editable annotations. minisnap keeps that image in memory until
 you reopen it, close another editor, or quit, and disables the item when there

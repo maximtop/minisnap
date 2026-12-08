@@ -6,7 +6,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::WindowId;
 
-use crate::events::{AppEvent, CaptureKind, CaptureResult, MenuAction};
+use crate::events::{AppEvent, CaptureKind, CaptureResult, CopyOutcome, MenuAction};
 use crate::macos;
 use crate::onboarding_state::OnboardingEvent;
 use crate::recording_state::{RecordKind, RecordingEvent, RecordingOutcome, RecordingState};
@@ -154,7 +154,12 @@ impl ApplicationHandler<AppEvent> for AppState {
                 self.busy.finish_capture();
                 match result {
                     CaptureResult::Captured(image) => {
-                        drop(self.open_editor(event_loop, ImageDocument::new(image)));
+                        let opened = self.open_editor(event_loop, ImageDocument::new(image));
+                        if let Ok(window_id) = opened
+                            && self.config.copy_on_capture
+                        {
+                            self.start_document_copy(window_id);
+                        }
                     }
                     CaptureResult::Cancelled => {}
                     CaptureResult::PermissionDenied => self.report_denied_capture(),
@@ -254,13 +259,22 @@ impl ApplicationHandler<AppEvent> for AppState {
                 message,
                 is_error,
             } => self.apply_status(window_id, message, is_error),
-            AppEvent::CopyFinished {
-                window_id,
-                message,
-                is_error,
-            } => {
+            AppEvent::CopyFinished { window_id, outcome } => {
                 self.busy.finish_copy();
-                self.apply_status(window_id, message, is_error);
+                match outcome {
+                    CopyOutcome::Copied => {
+                        self.apply_status(window_id, runtime::COPY_NOTICE.to_string(), false);
+                    }
+                    CopyOutcome::Failed(message) => {
+                        self.apply_status(window_id, message, true);
+                    }
+                    CopyOutcome::Superseded => {
+                        tracing::debug!(
+                            window_id = ?window_id,
+                            "a copy was superseded before it reached the clipboard"
+                        );
+                    }
+                }
                 self.maybe_install_update();
             }
             AppEvent::DocumentTextureFinished {

@@ -1578,6 +1578,46 @@ fn test_prefs_state_loads_theme_from_config_and_writes_it_back() {
 }
 
 #[test]
+fn test_prefs_state_copy_on_capture_round_trips_through_save() {
+    let dir = unique_temp_dir("copy-on-capture-save");
+    let config_path = dir.join("config.toml");
+    let secrets = MemorySecretStore::new();
+    let mut state = empty_state();
+
+    assert!(
+        !state.copy_on_capture,
+        "a fresh form must start with the copy after capture off"
+    );
+    assert!(
+        !state.has_unsaved_changes(),
+        "the loaded value is already part of the saved form"
+    );
+
+    state.copy_on_capture = true;
+    assert!(
+        state.has_unsaved_changes(),
+        "turning the switch on makes the form dirty"
+    );
+
+    let built = state.build_app_config().expect("valid settings build");
+    assert!(
+        built.copy_on_capture,
+        "building the config must keep the switch on"
+    );
+
+    state
+        .save(&config_path, &secrets, None)
+        .expect("the settings are saved");
+    let saved = AppConfig::load(&config_path).expect("the saved config loads");
+    assert!(
+        saved.copy_on_capture,
+        "the switch value must reach config.toml"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn test_preferences_save_preserves_the_stored_upload_destination() {
     let dir = unique_temp_dir("upload-destination-save");
     let config_path = dir.join("config.toml");

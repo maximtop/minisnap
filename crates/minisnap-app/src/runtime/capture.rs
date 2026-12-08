@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use image::RgbaImage;
 use minisnap_core::capture::{CaptureBackend, CaptureError, CaptureOutcome};
@@ -12,7 +12,7 @@ use winit::event_loop::EventLoopProxy;
 use winit::window::WindowId;
 
 use super::{EMPTY_CLIPBOARD_MESSAGE, EventSender, INVALID_IMAGE_SIZE_MESSAGE, NOTIFICATION_TITLE};
-use crate::events::{AppEvent, CaptureKind, CaptureResult};
+use crate::events::{AppEvent, CaptureKind, CaptureResult, CopyOutcome};
 
 /// Explain that an imported image was scaled down to fit the dimension limit.
 fn scaled_down_message(width: u32, height: u32) -> String {
@@ -97,14 +97,6 @@ pub fn execute_clipboard_open(
     sender.send(AppEvent::ClipboardReadFinished { image });
 }
 
-/// Flatten the document and place the result on the clipboard.
-pub fn copy_document(doc: &ImageDocument, clipboard: &dyn ClipboardBackend) -> Result<(), String> {
-    let flattened = flatten_document(doc).map_err(|err| err.to_string())?;
-    clipboard
-        .write_image(&flattened)
-        .map_err(|err| err.to_string())
-}
-
 /// Copy the document for a worker that copies, saves, or uploads it.
 pub fn snapshot_for_export(doc: &ImageDocument) -> ImageDocument {
     doc.snapshot_without_history()
@@ -133,41 +125,120 @@ pub fn spawn_clipboard_open(
     });
 }
 
+/// Number of one copy request, handed out on the main thread in request order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopySequence(u64);
+
+impl CopySequence {
+    /// The number of the first copy of a session.
+    pub const FIRST: Self = Self(0);
+
+    /// The number after this one.
+    pub fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
+/// The turn each copy takes at the pasteboard.
+///
+/// A copy of a large capture can still be flattening when a newer copy, such as
+/// a manual annotated one, already wrote. Each copy takes a number on the main
+/// thread and writes only when no newer number took its turn first.
+pub struct CopyOrder {
+    highest_turn: Mutex<u64>,
+}
+
+impl CopyOrder {
+    /// The order for one app session.
+    pub fn new() -> Self {
+        Self {
+            highest_turn: Mutex::new(CopySequence::FIRST.0),
+        }
+    }
+
+    /// Run the pasteboard write unless a newer copy already took its turn.
+    ///
+    /// The number is recorded before the write and both happen under the lock,
+    /// so a failed write still holds its place. A poisoned lock is recovered,
+    /// because the copy still has to report its outcome.
+    pub fn take_turn<T>(&self, sequence: CopySequence, write: impl FnOnce() -> T) -> Option<T> {
+        let mut highest = self
+            .highest_turn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if sequence.0 < *highest {
+            return None;
+        }
+        *highest = sequence.0;
+        Some(write())
+    }
+}
+
+impl Default for CopyOrder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Copy a document and report the outcome to its window.
 pub fn execute_copy_document(
     window_id: WindowId,
+    sequence: CopySequence,
+    order: &CopyOrder,
     doc: &ImageDocument,
     clipboard: &dyn ClipboardBackend,
     sender: &dyn EventSender,
 ) {
-    let (message, is_error) = match copy_document(doc, clipboard) {
-        Ok(()) => ("Image copied to the clipboard".to_string(), false),
+    let outcome = match flatten_document(doc) {
+        Ok(flattened) => match order.take_turn(sequence, || clipboard.write_image(&flattened)) {
+            Some(Ok(())) => CopyOutcome::Copied,
+            Some(Err(err)) => {
+                tracing::warn!(
+                    error = %err,
+                    window_id = ?window_id,
+                    "the document image could not be copied to the clipboard"
+                );
+                CopyOutcome::Failed(err.to_string())
+            }
+            None => {
+                tracing::debug!(
+                    window_id = ?window_id,
+                    "a newer copy took its turn at the clipboard first"
+                );
+                CopyOutcome::Superseded
+            }
+        },
         Err(err) => {
             tracing::warn!(
                 error = %err,
                 window_id = ?window_id,
-                "the document image could not be copied to the clipboard"
+                "the document image could not be flattened for the clipboard"
             );
-            (err, true)
+            CopyOutcome::Failed(err.to_string())
         }
     };
 
-    sender.send(AppEvent::CopyFinished {
-        window_id,
-        message,
-        is_error,
-    });
+    sender.send(AppEvent::CopyFinished { window_id, outcome });
 }
 
 /// Copy a document on a worker thread and report the outcome to its window.
 pub fn spawn_copy_document(
     window_id: WindowId,
+    sequence: CopySequence,
+    order: Arc<CopyOrder>,
     doc: ImageDocument,
     clipboard: Arc<dyn ClipboardBackend>,
     proxy: EventLoopProxy<AppEvent>,
 ) {
     std::thread::spawn(move || {
-        execute_copy_document(window_id, &doc, clipboard.as_ref(), &proxy);
+        execute_copy_document(
+            window_id,
+            sequence,
+            order.as_ref(),
+            &doc,
+            clipboard.as_ref(),
+            &proxy,
+        );
     });
 }
 

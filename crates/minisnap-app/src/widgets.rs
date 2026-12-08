@@ -114,22 +114,16 @@ pub(crate) const MENU_ROW_CHECK_SLOT: f32 = 14.0;
 #[cfg(feature = "gdrive")]
 const MENU_ROW_LABEL_GAP: f32 = 8.0;
 /// Width of a switch track.
-#[cfg(feature = "gdrive")]
 const SWITCH_WIDTH: f32 = 36.0;
 /// Height of a switch track.
-#[cfg(feature = "gdrive")]
 const SWITCH_HEIGHT: f32 = 20.0;
 /// Corner radius of a switch track.
-#[cfg(feature = "gdrive")]
 const SWITCH_RADIUS: u8 = 10;
 /// Diameter of a switch thumb.
-#[cfg(feature = "gdrive")]
 const SWITCH_THUMB_SIZE: f32 = 16.0;
 /// Inset of the switch thumb from the track edge.
-#[cfg(feature = "gdrive")]
 const SWITCH_THUMB_INSET: f32 = 2.0;
 /// Horizontal distance the switch thumb travels between its two positions.
-#[cfg(feature = "gdrive")]
 const SWITCH_THUMB_TRAVEL: f32 = SWITCH_WIDTH - 2.0 * SWITCH_THUMB_INSET - SWITCH_THUMB_SIZE;
 /// Width of the slot a size slider occupies.
 const SLIDER_WIDTH: f32 = 120.0;
@@ -1005,7 +999,6 @@ pub(crate) fn token_chip(ui: &mut egui::Ui, label: &str, tip: &str) -> egui::Res
 }
 
 /// Draw an on/off switch and report how the user interacted with it.
-#[cfg(feature = "gdrive")]
 pub(crate) fn switch(ui: &mut egui::Ui, checked: &mut bool) -> egui::Response {
     let tokens = theme::tokens(ui.ctx());
     let (rect, mut response) =

@@ -18,7 +18,8 @@ use crate::events::AppEvent;
 use crate::macos;
 
 pub(crate) use capture::{
-    snapshot_for_export, spawn_capture, spawn_clipboard_open, spawn_copy_document,
+    CopyOrder, CopySequence, snapshot_for_export, spawn_capture, spawn_clipboard_open,
+    spawn_copy_document,
 };
 pub(crate) use media::{ExportControl, spawn_clip_probe, spawn_clip_thumbnails, spawn_export};
 pub(crate) use recording::{RECORDING_SHUTDOWN_TIMEOUT, RecordingControl, spawn_recording};
@@ -35,6 +36,8 @@ pub(crate) use upload::{
 
 /// Notification sent when the clipboard holds no image.
 pub const EMPTY_CLIPBOARD_MESSAGE: &str = "Clipboard does not contain an image";
+/// Editor notice shown after a copy reaches the clipboard.
+pub const COPY_NOTICE: &str = "Image copied to the clipboard";
 /// Notification sent when an imported image has a zero width or height.
 pub const INVALID_IMAGE_SIZE_MESSAGE: &str = "Image has a zero width or height and was not opened";
 /// Notification sent after a successful upload.

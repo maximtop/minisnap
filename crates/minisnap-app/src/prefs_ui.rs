@@ -572,6 +572,20 @@ fn draw_general_tab(ui: &mut egui::Ui, state: &mut PrefsState) {
     });
     crate::widget_record::record_widget_rect("appearance_group", appearance);
 
+    let capture = crate::widgets::form_group(ui, "Capture", |ui| {
+        let label = crate::widgets::form_row(ui, "After capture", true, |ui| {
+            let response = crate::widgets::switch(ui, &mut state.copy_on_capture);
+            crate::widget_record::record_widget("copy_on_capture_switch", &response);
+            let muted = crate::theme::tokens(ui.ctx()).muted;
+            ui.add(
+                egui::Label::new(egui::RichText::new("Copy to the clipboard").color(muted))
+                    .selectable(false),
+            );
+        });
+        crate::widget_record::record_widget("copy_on_capture_label", &label);
+    });
+    crate::widget_record::record_widget_rect("capture_group", capture);
+
     #[cfg(feature = "gdrive")]
     let upload = crate::widgets::form_group(ui, "Upload", |ui| {
         let label = crate::widgets::form_row(ui, "Default upload", true, |ui| {

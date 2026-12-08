@@ -8,7 +8,7 @@ use crate::test_support::{
 };
 
 /// Screen height that fits the whole General tab in a `gdrive` build.
-const PREFS_SCREEN: [f32; 2] = [900.0, 820.0];
+const PREFS_SCREEN: [f32; 2] = [900.0, 960.0];
 
 fn run_frame<R>(
     ctx: &egui::Context,
@@ -1730,6 +1730,32 @@ fn test_draw_general_tab_theme_row_selects_the_theme() {
 }
 
 #[test]
+fn test_general_tab_copy_on_capture_switch_toggles_the_draft() {
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx, ThemeSetting::Light);
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut state = prefs_state();
+    assert!(
+        !state.copy_on_capture,
+        "a fresh form must start with the copy after capture off"
+    );
+
+    let action = click_widget(&ctx, "copy_on_capture_switch", |ctx| {
+        draw_prefs_ui(ctx, &mut state)
+    });
+
+    assert!(
+        state.copy_on_capture,
+        "clicking the switch must turn the copy after capture on"
+    );
+    assert_eq!(
+        action,
+        PrefsAction::None,
+        "toggling the switch must report no action"
+    );
+}
+
+#[test]
 fn test_general_tab_update_channel_picker_and_running_version() {
     let ctx = egui::Context::default();
     let mut state = prefs_state();
@@ -1796,6 +1822,11 @@ fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
         let theme_label = widget_rect("theme_label").expect("the Theme label is recorded");
         let theme_system = widget_rect("theme_system").expect("the System segment is recorded");
         let record_area = widget_rect("record_area").expect("the area recorder is recorded");
+        let capture = widget_rect("capture_group").expect("the Capture group is recorded");
+        let capture_label =
+            widget_rect("copy_on_capture_label").expect("the After capture label is recorded");
+        let capture_switch =
+            widget_rect("copy_on_capture_switch").expect("the copy switch is recorded");
         for (rect, what) in [
             (theme_label, "Theme label"),
             (theme_system, "Theme segments"),
@@ -1804,6 +1835,16 @@ fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
                 appearance.contains_rect(rect),
                 "`{what}` must sit inside the Appearance group at {width} pt: \
                  {appearance:?} vs {rect:?}"
+            );
+        }
+        for (rect, what) in [
+            (capture_label, "After capture label"),
+            (capture_switch, "copy switch"),
+        ] {
+            assert!(
+                capture.contains_rect(rect),
+                "`{what}` must sit inside the Capture group at {width} pt: \
+                 {capture:?} vs {rect:?}"
             );
         }
 
@@ -1838,6 +1879,14 @@ fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
             assert!(
                 theme_label.right() <= theme_system.left(),
                 "the Theme label must sit left of its segments at {width} pt"
+            );
+            assert!(
+                (capture_label.left() - theme_label.left()).abs() <= 1.0,
+                "the After capture label must share the Theme label column at {width} pt"
+            );
+            assert!(
+                capture_label.right() <= capture_switch.left(),
+                "the After capture label must sit left of the switch at {width} pt"
             );
             // The segments are inset inside their group frame, so compare the
             // frame, which is the row's control column, with the bare recorder.
@@ -1874,10 +1923,19 @@ fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
                     "the Default upload label must sit left of its row's control column \
                      at {width} pt"
                 );
-                vec![theme_frame.left(), record_area.left(), upload_frame.left()]
+                vec![
+                    theme_frame.left(),
+                    record_area.left(),
+                    capture_switch.left(),
+                    upload_frame.left(),
+                ]
             };
             #[cfg(not(feature = "gdrive"))]
-            let first_controls = vec![theme_frame.left(), record_area.left()];
+            let first_controls = vec![
+                theme_frame.left(),
+                record_area.left(),
+                capture_switch.left(),
+            ];
             assert!(
                 first_controls
                     .iter()
@@ -1889,6 +1947,10 @@ fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
             assert!(
                 theme_label.bottom() <= theme_system.top(),
                 "the Theme label must stack above its segments at {width} pt"
+            );
+            assert!(
+                capture_label.bottom() <= capture_switch.top(),
+                "the After capture label must stack above the switch at {width} pt"
             );
             #[cfg(feature = "gdrive")]
             {
@@ -1939,6 +2001,35 @@ fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
              group {group:?}, ring {ring:?}"
         );
     }
+}
+
+/// Inner width of the Preferences window, where the Capture row must fit one line.
+const PREFERENCES_WIDTH: f32 = 600.0;
+
+#[test]
+fn test_general_capture_row_fits_one_line_at_the_preferences_width() {
+    let ctx = egui::Context::default();
+    crate::editor_ui::configure_egui_fonts(&ctx);
+    crate::icons::install(&ctx).expect("the embedded icon masks install");
+    let mut state = prefs_state();
+    for _ in 0..2 {
+        run_frame_with_screen(&ctx, [PREFERENCES_WIDTH, 960.0], Vec::new(), |ctx| {
+            let _ = draw_prefs_ui(ctx, &mut state);
+        });
+    }
+
+    let appearance = widget_rect("appearance_group").expect("the Appearance group is recorded");
+    let capture = widget_rect("capture_group").expect("the Capture group is recorded");
+    let switch = widget_rect("copy_on_capture_switch").expect("the copy switch is recorded");
+    assert!(
+        capture.height() <= appearance.height(),
+        "the Capture group must stay one row tall at {PREFERENCES_WIDTH} pt: \
+         {capture:?} vs {appearance:?}"
+    );
+    assert!(
+        capture.contains_rect(switch),
+        "the switch must sit inside the Capture group: {capture:?} vs {switch:?}"
+    );
 }
 
 #[test]
