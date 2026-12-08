@@ -19,6 +19,7 @@ use super::super::test_helpers::{
     test_state,
 };
 use super::super::{EditorAction, draw_editor_ui};
+use crate::document_texture::EditorTextures;
 
 fn assert_points_close(actual: Pos2, expected: Pos2) {
     assert_points_close_with_context(actual, expected, "");
@@ -1114,7 +1115,7 @@ fn test_short_window_keeps_crop_strip_above_canvas_status() {
         let _ = draw_editor_ui(
             ctx,
             &mut state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
         );
@@ -1261,7 +1262,7 @@ fn test_new_crop_selection_clears_a_long_status_on_the_first_frame() {
             let _ = draw_editor_ui(
                 ctx,
                 &mut state,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 UploadDestination::Sftp,
             );
@@ -1283,7 +1284,7 @@ fn test_new_crop_selection_clears_a_long_status_on_the_first_frame() {
             let _ = draw_editor_ui(
                 ctx,
                 &mut state,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 UploadDestination::Sftp,
             );

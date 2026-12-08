@@ -254,6 +254,7 @@ impl EditorState {
         self.document.apply(EditCommand::Crop(rect))?;
         self.clear_pending_effect();
         self.texture_revision += 1;
+        self.sync_layers_panel_open();
         Ok(true)
     }
 }

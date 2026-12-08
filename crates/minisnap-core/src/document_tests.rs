@@ -58,6 +58,11 @@ fn max_channel_difference(left: &RgbaImage, right: &RgbaImage) -> u32 {
         .unwrap_or(0)
 }
 
+/// Compose the visible layers the way export and the canvas do.
+fn composed(doc: &ImageDocument) -> RgbaImage {
+    crate::render::compose_layers(&doc.layers, doc.canvas_size)
+}
+
 #[test]
 fn test_add_annotation_undo_redo_restores_state() {
     let mut doc = ImageDocument::new(test_image(20, 16));
@@ -107,12 +112,12 @@ fn test_without_history_keeps_pixels_ink_and_editable_annotations() {
     assert_eq!(document.undo(), HistoryStep::Annotations);
     assert!(document.can_undo());
     assert!(document.can_redo());
-    let pixels = document.base_image.clone();
+    let pixels = composed(&document);
     let ink = document.frozen_ink.clone().expect("the crop froze ink");
 
     let mut reopened = document.without_history();
 
-    assert_eq!(reopened.base_image, pixels);
+    assert_eq!(composed(&reopened), pixels);
     assert_eq!(reopened.frozen_ink, Some(ink));
     assert_eq!(reopened.annotations, vec![annotation.clone()]);
     assert!(!reopened.can_undo());
@@ -331,16 +336,16 @@ fn test_compute_import_size_rejects_a_zero_side() {
 #[test]
 fn test_annotation_undo_redo_keeps_the_base_image_allocation() {
     let mut doc = ImageDocument::new(test_image(16, 12));
-    let base_pointer = doc.base_image.as_raw().as_ptr();
+    let base_pointer = doc.layers[0].pixels.as_raw().as_ptr();
 
     doc.apply(EditCommand::AddAnnotation(arrow([4.0, 6.0], [11.0, 6.0])))
         .expect("adding an annotation succeeds");
-    assert_eq!(doc.base_image.as_raw().as_ptr(), base_pointer);
+    assert_eq!(doc.layers[0].pixels.as_raw().as_ptr(), base_pointer);
 
     assert_eq!(doc.undo(), HistoryStep::Annotations);
     assert!(doc.annotations.is_empty());
     assert_eq!(
-        doc.base_image.as_raw().as_ptr(),
+        doc.layers[0].pixels.as_raw().as_ptr(),
         base_pointer,
         "undoing an annotation must not copy the pixel buffer"
     );
@@ -348,7 +353,7 @@ fn test_annotation_undo_redo_keeps_the_base_image_allocation() {
     assert_eq!(doc.redo(), HistoryStep::Annotations);
     assert_eq!(doc.annotations.len(), 1);
     assert_eq!(
-        doc.base_image.as_raw().as_ptr(),
+        doc.layers[0].pixels.as_raw().as_ptr(),
         base_pointer,
         "redoing an annotation must not copy the pixel buffer"
     );
@@ -373,7 +378,7 @@ fn test_resize_scales_image_and_annotations_proportionally() {
     .expect("a doubling resize is valid");
 
     assert_eq!((doc.width(), doc.height()), (160, 120));
-    assert_eq!(doc.base_image, resample_image(&original, 160, 120));
+    assert_eq!(composed(&doc), resample_image(&original, 160, 120));
 
     match &doc.annotations[0] {
         Annotation::Arrow {
@@ -510,7 +515,7 @@ fn test_undo_and_redo_across_annotation_crop_resize_and_growth() {
 #[test]
 fn test_update_annotation_round_trips() {
     let mut doc = ImageDocument::new(test_image(80, 60));
-    let original = doc.base_image.clone();
+    let original = composed(&doc);
     let first = arrow([5.0, 5.0], [15.0, 10.0]);
     let second = highlight(vec![[10.0, 8.0], [20.0, 15.0]]);
     let third = text([5.0, 25.0]);
@@ -531,7 +536,8 @@ fn test_update_annotation_round_trips() {
         vec![first.clone(), replacement.clone(), third.clone()]
     );
     assert_eq!(
-        doc.base_image, original,
+        composed(&doc),
+        original,
         "an annotation edit keeps the pixels"
     );
     assert!(doc.can_undo());
@@ -542,17 +548,17 @@ fn test_update_annotation_round_trips() {
         doc.annotations,
         vec![first.clone(), second.clone(), third.clone()]
     );
-    assert_eq!(doc.base_image, original);
+    assert_eq!(composed(&doc), original);
 
     assert_eq!(doc.redo(), HistoryStep::Annotations);
     assert_eq!(doc.annotations, vec![first, replacement, third]);
-    assert_eq!(doc.base_image, original);
+    assert_eq!(composed(&doc), original);
 }
 
 #[test]
 fn test_remove_annotation_round_trips() {
     let mut doc = ImageDocument::new(test_image(80, 60));
-    let original = doc.base_image.clone();
+    let original = composed(&doc);
     let first = arrow([5.0, 5.0], [15.0, 10.0]);
     let second = highlight(vec![[10.0, 8.0], [20.0, 15.0]]);
     let third = text([5.0, 25.0]);
@@ -565,17 +571,17 @@ fn test_remove_annotation_round_trips() {
         .expect("the removal succeeds");
 
     assert_eq!(doc.annotations, vec![first.clone(), third.clone()]);
-    assert_eq!(doc.base_image, original, "a removal keeps the pixels");
+    assert_eq!(composed(&doc), original, "a removal keeps the pixels");
     assert!(doc.can_undo());
     assert!(!doc.can_redo());
 
     assert_eq!(doc.undo(), HistoryStep::Annotations);
     assert_eq!(doc.annotations, vec![first.clone(), second, third.clone()]);
-    assert_eq!(doc.base_image, original);
+    assert_eq!(composed(&doc), original);
 
     assert_eq!(doc.redo(), HistoryStep::Annotations);
     assert_eq!(doc.annotations, vec![first, third]);
-    assert_eq!(doc.base_image, original);
+    assert_eq!(composed(&doc), original);
 }
 
 #[test]
@@ -690,7 +696,7 @@ fn test_combined_growth_pads_thirty_by_twenty_four() {
     for y in 0..original.height() {
         for x in 0..original.width() {
             assert_eq!(
-                doc.base_image.get_pixel(x + 5, y + 4),
+                composed(&doc).get_pixel(x + 5, y + 4),
                 original.get_pixel(x, y),
                 "the source pixel ({x}, {y}) must keep its bytes at the offset"
             );
@@ -698,7 +704,7 @@ fn test_combined_growth_pads_thirty_by_twenty_four() {
     }
     for (x, y) in [(0, 0), (4, 0), (0, 3)] {
         assert_eq!(
-            doc.base_image.get_pixel(x, y).0,
+            composed(&doc).get_pixel(x, y).0,
             [0, 0, 0, 0],
             "the padding pixel ({x}, {y}) must be transparent"
         );
@@ -733,21 +739,21 @@ fn test_growth_undo_and_redo_restore_the_whole_document() {
         stroke_width: 4.0,
     }))
     .expect("the combined growth succeeds");
-    let grown_pixels = doc.base_image.clone();
+    let grown_pixels = composed(&doc);
     let grown_annotations = doc.annotations.clone();
     assert!(
-        matches!(doc.undo_stack.last(), Some(UndoSnapshot::Growth { .. })),
+        matches!(doc.undo_stack.last(), Some(UndoSnapshot::Structural { .. })),
         "a growth snapshot must not hold a pixel buffer"
     );
 
     assert_eq!(doc.undo(), HistoryStep::Shifted { offset: [-5, -4] });
     assert_eq!((doc.width(), doc.height()), (20, 16));
-    assert_eq!(doc.base_image, original);
+    assert_eq!(composed(&doc), original);
     assert_eq!(doc.annotations, original_annotations);
 
     assert_eq!(doc.redo(), HistoryStep::Shifted { offset: [5, 4] });
     assert_eq!((doc.width(), doc.height()), (30, 24));
-    assert_eq!(doc.base_image, grown_pixels);
+    assert_eq!(composed(&doc), grown_pixels);
     assert_eq!(doc.annotations, grown_annotations);
 }
 
@@ -770,9 +776,9 @@ fn test_growth_caps_the_width_and_gives_left_padding_priority() {
         [4, 0],
         "left padding wins the remaining capacity"
     );
-    assert_eq!(doc.base_image.get_pixel(4, 0), original.get_pixel(0, 0));
+    assert_eq!(composed(&doc).get_pixel(4, 0), original.get_pixel(0, 0));
     assert_eq!(
-        doc.base_image.get_pixel(MAX_IMAGE_DIM - 1, 1),
+        composed(&doc).get_pixel(MAX_IMAGE_DIM - 1, 1),
         original.get_pixel(original.width() - 1, 1)
     );
 }
@@ -796,9 +802,9 @@ fn test_growth_caps_the_height_and_gives_top_padding_priority() {
         [0, 4],
         "top padding wins the remaining capacity"
     );
-    assert_eq!(doc.base_image.get_pixel(0, 4), original.get_pixel(0, 0));
+    assert_eq!(composed(&doc).get_pixel(0, 4), original.get_pixel(0, 0));
     assert_eq!(
-        doc.base_image.get_pixel(1, MAX_IMAGE_DIM - 1),
+        composed(&doc).get_pixel(1, MAX_IMAGE_DIM - 1),
         original.get_pixel(1, original.height() - 1)
     );
 }
@@ -822,7 +828,7 @@ fn test_annotation_on_an_oversized_base_does_not_underflow_the_cap() {
 #[test]
 fn test_interior_annotation_keeps_the_size_and_records_annotations_only() {
     let mut doc = ImageDocument::new(test_image(20, 16));
-    let base_pointer = doc.base_image.as_raw().as_ptr();
+    let base_pointer = doc.layers[0].pixels.as_raw().as_ptr();
 
     let edit = doc
         .apply(EditCommand::AddAnnotation(arrow([5.0, 5.0], [10.0, 8.0])))
@@ -831,12 +837,12 @@ fn test_interior_annotation_keeps_the_size_and_records_annotations_only() {
     assert_eq!(edit.offset, [0, 0]);
     assert!(!edit.size_changed);
     assert_eq!((doc.width(), doc.height()), (20, 16));
-    assert_eq!(doc.base_image.as_raw().as_ptr(), base_pointer);
+    assert_eq!(doc.layers[0].pixels.as_raw().as_ptr(), base_pointer);
 
     assert_eq!(doc.undo(), HistoryStep::Annotations);
     assert!(doc.annotations.is_empty());
     assert_eq!(
-        doc.base_image.as_raw().as_ptr(),
+        doc.layers[0].pixels.as_raw().as_ptr(),
         base_pointer,
         "undoing an interior annotation must not copy the pixel buffer"
     );
@@ -1018,14 +1024,14 @@ fn test_crop_undo_restores_vectors_and_original_pixels() {
         height: 80,
     }))
     .expect("cropping succeeds");
-    let cropped_pixels = doc.base_image.clone();
+    let cropped_pixels = composed(&doc);
 
     assert_eq!(doc.undo(), HistoryStep::Stationary);
-    assert_eq!(doc.base_image, original);
+    assert_eq!(composed(&doc), original);
     assert_eq!(doc.annotations, vec![crossing]);
 
     assert_eq!(doc.redo(), HistoryStep::Stationary);
-    assert_eq!(doc.base_image, cropped_pixels);
+    assert_eq!(composed(&doc), cropped_pixels);
     assert!(doc.annotations.is_empty());
 }
 
@@ -1040,7 +1046,7 @@ fn test_growth_then_crop_undo_twice_restores_both_states() {
         stroke_width: 4.0,
     }))
     .expect("the growth succeeds");
-    let grown_pixels = doc.base_image.clone();
+    let grown_pixels = composed(&doc);
     let grown_annotations = doc.annotations.clone();
 
     doc.apply(EditCommand::Crop(CropRect {
@@ -1057,16 +1063,16 @@ fn test_growth_then_crop_undo_twice_restores_both_states() {
 
     assert_eq!(doc.undo(), HistoryStep::Stationary);
     assert_eq!((doc.width(), doc.height()), (30, 24));
-    assert_eq!(doc.base_image, grown_pixels);
+    assert_eq!(composed(&doc), grown_pixels);
     assert_eq!(doc.annotations, grown_annotations);
 
     assert_eq!(doc.undo(), HistoryStep::Shifted { offset: [-5, -4] });
     assert_eq!((doc.width(), doc.height()), (20, 16));
-    assert_eq!(doc.base_image, original);
+    assert_eq!(composed(&doc), original);
     assert!(doc.annotations.is_empty());
 
     assert_eq!(doc.redo(), HistoryStep::Shifted { offset: [5, 4] });
-    assert_eq!(doc.base_image, grown_pixels);
+    assert_eq!(composed(&doc), grown_pixels);
     assert_eq!(doc.annotations, grown_annotations);
 }
 
@@ -1185,8 +1191,8 @@ fn test_rotated_text_growth_preserves_outer_ink() {
     let reference = flatten_document(&reference).expect("flattening the reference succeeds");
     let expected = imageops::crop_imm(
         &reference,
-        padding - edit.offset[0],
-        padding - edit.offset[1],
+        padding - edit.offset[0] as u32,
+        padding - edit.offset[1] as u32,
         doc.width(),
         doc.height(),
     )
@@ -1674,7 +1680,7 @@ fn test_growth_pads_the_frozen_ink_layer_with_the_base() {
     }))
     .expect("cropping succeeds");
     let frozen_before = crate::render::compose_document_pixels(
-        &doc.base_image,
+        &composed(&doc),
         doc.frozen_ink.as_ref(),
         &doc.annotations,
     );
@@ -1690,22 +1696,22 @@ fn test_growth_pads_the_frozen_ink_layer_with_the_base() {
     assert!(edit.offset[0] > 0, "the strip is added on the left");
 
     let frozen_after = crate::render::compose_document_pixels(
-        &doc.base_image,
+        &composed(&doc),
         doc.frozen_ink.as_ref(),
         &doc.annotations,
     );
     let difference = max_channel_difference_between_regions(
         &frozen_before,
         &frozen_after,
-        edit.offset[0],
-        edit.offset[1],
+        edit.offset[0] as u32,
+        edit.offset[1] as u32,
     );
     assert!(
         difference <= 1,
         "the frozen ink moves with the padded base, difference {difference}"
     );
     assert_eq!(
-        doc.base_image.get_pixel(0, 0).0,
+        composed(&doc).get_pixel(0, 0).0,
         [0, 0, 0, 0],
         "the new strip is transparent in the base"
     );
@@ -1784,4 +1790,317 @@ fn test_crop_keeps_a_callout_whose_head_is_inside_its_text() {
             .any(|pixel| pixel[0] < 96 && pixel[1] < 96 && pixel[2] < 96),
         "the retained callout text still draws"
     );
+}
+
+#[test]
+fn test_new_document_creates_one_visible_layer_named_image_1() {
+    let doc = ImageDocument::new(test_image(20, 12));
+
+    assert_eq!(doc.layers.len(), 1);
+    assert_eq!(doc.layers[0].name, "Image 1");
+    assert!(doc.layers[0].visible);
+    assert_eq!(doc.layers[0].rect.min, [0.0, 0.0]);
+    assert_eq!(doc.layers[0].rect.max, [20.0, 12.0]);
+    assert_eq!(doc.canvas_size, [20, 12]);
+    assert_eq!(doc.visible_layer_count(), 1);
+}
+
+#[test]
+fn test_add_and_transform_layer_refit_canvas_and_return_signed_offset() {
+    let mut doc = ImageDocument::new(test_image(20, 12));
+    let first = doc.layers[0].id;
+
+    let edit = doc
+        .apply(EditCommand::AddLayer {
+            pixels: Arc::new(test_image(10, 10)),
+            rect: rect([-5.0, 3.0], [5.0, 13.0]),
+            name: doc.next_layer_name(),
+        })
+        .expect("the layer is added");
+    assert_eq!(edit.offset, [5, 0], "the canvas grows on the left");
+    assert_eq!(doc.canvas_size, [25, 13]);
+    assert_eq!(
+        doc.layers[0].rect.min,
+        [5.0, 0.0],
+        "the old layer shifts right"
+    );
+
+    let second = doc.layers[1].id;
+    assert_ne!(first, second);
+
+    let edit = doc
+        .apply(EditCommand::TransformLayer {
+            id: second,
+            rect: rect([30.0, 20.0], [40.0, 30.0]),
+        })
+        .expect("the layer moves");
+    assert_eq!(
+        edit.offset,
+        [-5, 0],
+        "a negative offset shrinks the left edge"
+    );
+    assert_eq!(doc.canvas_size, [35, 30]);
+    assert_eq!(doc.layers[0].rect.min, [0.0, 0.0]);
+
+    let edit = doc
+        .apply(EditCommand::TransformLayer {
+            id: second,
+            rect: rect([0.0, 0.0], [10.0, 10.0]),
+        })
+        .expect("the layer moves back inside");
+    assert_eq!(edit.offset, [0, 0]);
+    assert_eq!(doc.canvas_size, [20, 12]);
+    for layer in doc.layers() {
+        assert_eq!(
+            layer.rect.min,
+            [0.0, 0.0],
+            "content starts at the canvas origin"
+        );
+    }
+}
+
+#[test]
+fn test_set_layer_visibility_refits_canvas_and_guards_last_visible() {
+    let mut doc = ImageDocument::new(test_image(20, 12));
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(test_image(10, 12)),
+        rect: rect([20.0, 0.0], [30.0, 12.0]),
+        name: doc.next_layer_name(),
+    })
+    .expect("the layer is added");
+    let id = doc.layers[1].id;
+    assert_eq!(doc.canvas_size, [30, 12]);
+
+    doc.apply(EditCommand::SetLayerVisibility { id, visible: false })
+        .expect("hiding one of two layers succeeds");
+    assert_eq!(
+        doc.canvas_size,
+        [20, 12],
+        "the canvas refits to the visible layer"
+    );
+
+    doc.apply(EditCommand::SetLayerVisibility { id, visible: true })
+        .expect("showing the layer succeeds");
+    assert_eq!(doc.canvas_size, [30, 12], "the layout comes back");
+    assert_eq!(doc.layers[1].rect.min, [20.0, 0.0]);
+
+    let first = doc.layers[0].id;
+    doc.apply(EditCommand::SetLayerVisibility {
+        id: first,
+        visible: false,
+    })
+    .expect("hiding the first of two visible layers succeeds");
+    assert_eq!(
+        doc.canvas_size,
+        [10, 12],
+        "the canvas shrinks to the second layer"
+    );
+    assert_eq!(doc.layers[1].rect.min, [0.0, 0.0]);
+
+    let result = doc.apply(EditCommand::SetLayerVisibility { id, visible: false });
+    assert!(matches!(
+        result,
+        Err(DocumentError::CannotHideLastVisibleLayer)
+    ));
+    assert_eq!(
+        doc.canvas_size,
+        [10, 12],
+        "the failed edit leaves the canvas"
+    );
+}
+
+#[test]
+fn test_remove_and_reorder_layer_guard_and_round_trip() {
+    let mut doc = ImageDocument::new(test_image(20, 12));
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(test_image(10, 12)),
+        rect: rect([20.0, 0.0], [30.0, 12.0]),
+        name: doc.next_layer_name(),
+    })
+    .expect("the layer is added");
+    let first = doc.layers[0].id;
+    let second = doc.layers[1].id;
+
+    doc.apply(EditCommand::ReorderLayer {
+        id: second,
+        to_index: 0,
+    })
+    .expect("the layer moves to the bottom");
+    assert_eq!(doc.layers[0].id, second);
+    assert_eq!(doc.layer_index(first), Some(1));
+    let pointers: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|layer| Arc::as_ptr(&layer.pixels))
+        .collect();
+
+    doc.apply(EditCommand::RemoveLayer { id: second })
+        .expect("removing one of two visible layers succeeds");
+    assert_eq!(doc.canvas_size, [20, 12]);
+
+    assert_eq!(doc.undo(), HistoryStep::Shifted { offset: [0, 0] });
+    assert_eq!(doc.layers.len(), 2);
+    assert_eq!(doc.layers[0].id, second, "undo restores the stack order");
+    let restored: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|layer| Arc::as_ptr(&layer.pixels))
+        .collect();
+    assert_eq!(restored, pointers, "undo shares the pixel buffers");
+
+    assert_eq!(doc.redo(), HistoryStep::Shifted { offset: [0, 0] });
+    assert_eq!(doc.layers.len(), 1);
+    assert_eq!(doc.layers[0].id, first);
+
+    let result = doc.apply(EditCommand::RemoveLayer { id: first });
+    assert!(matches!(
+        result,
+        Err(DocumentError::CannotRemoveLastVisibleLayer)
+    ));
+    assert_eq!(doc.layers.len(), 1);
+}
+
+#[test]
+fn test_layer_bounds_exceeding_max_dim_return_canvas_too_large() {
+    let mut doc = ImageDocument::new(test_image(10, 10));
+
+    let add = doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(test_image(1, 1)),
+        rect: rect([0.0, 0.0], [(MAX_IMAGE_DIM + 1) as f32, 10.0]),
+        name: "Image 2".to_string(),
+    });
+    assert!(matches!(add, Err(DocumentError::CanvasTooLarge { .. })));
+    assert_eq!(doc.layers.len(), 1, "a rejected add changes nothing");
+
+    let id = doc.layers[0].id;
+    let transform = doc.apply(EditCommand::TransformLayer {
+        id,
+        rect: rect([0.0, 0.0], [10.0, (MAX_IMAGE_DIM + 1) as f32]),
+    });
+    assert!(matches!(
+        transform,
+        Err(DocumentError::CanvasTooLarge { .. })
+    ));
+    assert_eq!(doc.canvas_size, [10, 10]);
+    assert!(!doc.can_undo());
+}
+
+#[test]
+fn test_crop_flattens_visible_layers_drops_hidden_and_undoes() {
+    let mut doc = ImageDocument::new(gradient_image(40, 30));
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(RgbaImage::from_pixel(20, 20, Rgba([10, 200, 10, 255]))),
+        rect: rect([20.0, 10.0], [40.0, 30.0]),
+        name: "Image 2".to_string(),
+    })
+    .expect("the second layer is added");
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(RgbaImage::from_pixel(10, 10, Rgba([0, 0, 200, 255]))),
+        rect: rect([50.0, 0.0], [60.0, 10.0]),
+        name: "Image 3".to_string(),
+    })
+    .expect("the third layer is added");
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(RgbaImage::from_pixel(10, 10, Rgba([200, 0, 0, 255]))),
+        rect: rect([70.0, 0.0], [80.0, 10.0]),
+        name: "Image 4".to_string(),
+    })
+    .expect("the fourth layer is added");
+    let hidden = doc.layers[3].id;
+    doc.apply(EditCommand::SetLayerVisibility {
+        id: hidden,
+        visible: false,
+    })
+    .expect("the fourth layer is hidden");
+    assert_eq!(doc.layers.len(), 4);
+    assert_eq!(doc.canvas_size, [60, 30]);
+    let flattened = composed(&doc);
+    let layer_ids: Vec<_> = doc.layers.iter().map(|layer| layer.id).collect();
+
+    doc.apply(EditCommand::Crop(CropRect {
+        x: 0,
+        y: 0,
+        width: 60,
+        height: 30,
+    }))
+    .expect("the crop succeeds");
+
+    assert_eq!(doc.layers.len(), 1, "hidden layers are dropped");
+    assert_eq!(doc.layers[0].name, "Image 1");
+    assert_eq!(doc.layers[0].rect.max, [60.0, 30.0]);
+    assert_eq!(
+        composed(&doc),
+        flattened,
+        "the crop flattens the visible layers"
+    );
+
+    assert_eq!(doc.undo(), HistoryStep::Stationary);
+    assert_eq!(doc.layers.len(), 4, "undo restores every layer");
+    assert_eq!(
+        doc.layers.iter().map(|layer| layer.id).collect::<Vec<_>>(),
+        layer_ids
+    );
+    assert!(!doc.layers[3].visible, "the hidden layer stays hidden");
+}
+
+#[test]
+fn test_resize_scales_visible_and_hidden_layers_proportionally() {
+    let mut doc = ImageDocument::new(test_image(40, 30));
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(test_image(20, 10)),
+        rect: rect([10.0, 10.0], [30.0, 20.0]),
+        name: "Image 2".to_string(),
+    })
+    .expect("the second layer is added");
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(test_image(10, 10)),
+        rect: rect([50.0, 0.0], [60.0, 10.0]),
+        name: "Image 3".to_string(),
+    })
+    .expect("the third layer is added");
+    let hidden = doc.layers[2].id;
+    doc.apply(EditCommand::SetLayerVisibility {
+        id: hidden,
+        visible: false,
+    })
+    .expect("the third layer is hidden");
+    let pointers: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|layer| Arc::as_ptr(&layer.pixels))
+        .collect();
+    let sizes: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|layer| layer.pixels.dimensions())
+        .collect();
+
+    doc.apply(EditCommand::Resize(ResizeSpec {
+        width: 80,
+        height: 60,
+    }))
+    .expect("the resize succeeds");
+
+    assert_eq!(doc.canvas_size, [80, 60]);
+    assert_eq!(doc.layers[0].rect.max, [80.0, 60.0]);
+    assert_eq!(doc.layers[1].rect.min, [20.0, 20.0]);
+    assert_eq!(doc.layers[1].rect.max, [60.0, 40.0]);
+    assert_eq!(
+        doc.layers[2].rect.min,
+        [100.0, 0.0],
+        "hidden layers scale too"
+    );
+    assert_eq!(doc.layers[2].rect.max, [120.0, 20.0]);
+    for (index, layer) in doc.layers.iter().enumerate() {
+        assert_eq!(
+            Arc::as_ptr(&layer.pixels),
+            pointers[index],
+            "resize keeps the source pixel buffer"
+        );
+        assert_eq!(
+            layer.pixels.dimensions(),
+            sizes[index],
+            "resize does not resample the source"
+        );
+    }
 }

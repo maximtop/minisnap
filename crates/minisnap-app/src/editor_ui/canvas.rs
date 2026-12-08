@@ -3,6 +3,7 @@ use std::time::Instant;
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use minisnap_core::document::Annotation;
 
+use crate::document_texture::EditorTextures;
 use crate::editor_state::{EditorState, ViewportTransform, scroll_pan};
 
 use super::EditorAction;
@@ -10,8 +11,8 @@ use super::crop::{active_crop_rect, crop_selection_rect, draw_crop_controls, pai
 use super::input::handle_pointer;
 use super::paint::{
     is_live_effect_drag, paint_active_draft, paint_arrow, paint_box_shape, paint_callout,
-    paint_effect_outline, paint_highlight, paint_selection_halo, paint_selection_handles,
-    paint_text,
+    paint_effect_outline, paint_highlight, paint_layer_selection, paint_selection_halo,
+    paint_selection_handles, paint_text,
 };
 use super::status::draw_canvas_status;
 use super::text_edit::{draw_inline_text, inline_draft_layout, update_inline_ime_cursor};
@@ -78,7 +79,7 @@ fn paint_checkerboard(
 pub(super) fn draw_canvas(
     ctx: &egui::Context,
     state: &mut EditorState,
-    texture_id: egui::TextureId,
+    textures: &EditorTextures,
     scale_factor: f32,
     fit_requested: bool,
     now: Instant,
@@ -88,6 +89,7 @@ pub(super) fn draw_canvas(
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
             let rect = ui.max_rect();
+            state.set_last_canvas_size([rect.width(), rect.height()]);
 
             if state.apply_initial_zoom_if_pending([rect.width(), rect.height()], scale_factor) {
                 ui.ctx().request_repaint();
@@ -137,14 +139,11 @@ pub(super) fn draw_canvas(
             crate::widget_record::record_widget_rect("image", image_rect);
             paint_checkerboard(&painter, image_rect, tokens);
             let image_painter = ui.painter_at(image_rect.intersect(rect));
-            painter.image(
-                texture_id,
-                image_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            paint_document_pixels(&painter, state, textures, &transform, image_rect, uv);
 
             paint_document(&image_painter, state, &transform);
+            paint_layer_selection(&painter, state, &transform);
             paint_active_draft(
                 &painter,
                 state,
@@ -173,12 +172,54 @@ pub(super) fn draw_canvas(
         });
 }
 
+/// Paint the composite frame or, without one, the visible layer textures.
+fn paint_document_pixels(
+    painter: &egui::Painter,
+    state: &EditorState,
+    textures: &EditorTextures,
+    transform: &ViewportTransform,
+    image_rect: Rect,
+    uv: Rect,
+) {
+    if let Some(composite) = textures.composite {
+        painter.image(composite, image_rect, uv, Color32::WHITE);
+        return;
+    }
+
+    for layer in state.document.layers() {
+        if !layer.visible {
+            continue;
+        }
+        let Some(rect) = state.displayed_layer_rect(layer.id) else {
+            continue;
+        };
+        if rect.is_empty() {
+            continue;
+        }
+        let min = Pos2::from(transform.image_to_screen(rect.min));
+        let max = Pos2::from(transform.image_to_screen(rect.max));
+        let screen_rect = Rect::from_min_max(min, max);
+        let texture = textures.layer_id(layer.id).unwrap_or(textures.placeholder);
+        painter.image(texture, screen_rect, uv, Color32::WHITE);
+    }
+
+    // While the composite is withheld during a drag, keep the effect areas
+    // visible as outlines so the live layers still show where they apply.
+    if state.needs_composite_texture() {
+        for annotation in &state.document.annotations {
+            if let Annotation::Blur { rect, .. } | Annotation::Spotlight { rect } = annotation {
+                paint_effect_outline(painter, transform, *rect);
+            }
+        }
+    }
+}
+
 fn paint_document(painter: &egui::Painter, state: &EditorState, transform: &ViewportTransform) {
     for index in 0..state.document.annotations.len() {
         let Some(annotation) = state.displayed_annotation(index) else {
             continue;
         };
-        if state.selection == Some(index) {
+        if state.selected_annotation_index() == Some(index) {
             paint_selection_halo(painter, transform, annotation);
         }
         match annotation {

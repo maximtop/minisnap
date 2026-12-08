@@ -137,6 +137,12 @@ pub(super) fn handle_shortcuts(
         return;
     }
 
+    if state.document.layers().len() >= 2
+        && ctx.input(|input| input.key_pressed(egui::Key::L) && input.modifiers.is_none())
+    {
+        state.layers_panel_open = !state.layers_panel_open;
+    }
+
     let (enter, copy, save, undo, redo, zoom_in, zoom_out, zoom_reset) = ctx.input(|input| {
         (
             input.key_pressed(egui::Key::Enter),
@@ -183,6 +189,10 @@ pub(super) fn handle_shortcuts(
         && let Err(err) = state.confirm_crop()
     {
         state.set_status(err.to_string(), true);
+    }
+
+    if ctx.input(|input| is_shortcut(input, egui::Key::V, true, false)) {
+        *action = EditorAction::PasteFromClipboard;
     }
 
     let drawing = state.holds_live_canvas_gesture();

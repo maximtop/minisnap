@@ -10,7 +10,8 @@ use minisnap_core::render::{
 };
 
 use crate::editor_state::{
-    ActiveDraft, EditorState, HighlightDraft, TEXT_ROTATION_HANDLE_OFFSET_POINTS, ViewportTransform,
+    ActiveDraft, EditorState, HighlightDraft, SelectedItem, TEXT_ROTATION_HANDLE_OFFSET_POINTS,
+    ViewportTransform,
 };
 
 use super::super::fonts::{annotation_font, configure_egui_fonts};
@@ -1276,7 +1277,7 @@ fn test_rotated_selection_outline_and_handle_follow_zoom() {
         let text_box = measure_text_box("label", 24.0).expect("the bundled font loads");
         let centre = text_centre(&annotation);
         add_test_text(&mut state, annotation.clone());
-        state.selection = Some(0);
+        state.selection = Some(SelectedItem::Annotation(0));
         state.set_zoom(zoom);
         let transform = settled_canvas_transform(&ctx, &mut state);
         let shapes = crate::test_support::frame_shapes(&ctx, Vec::new(), |ctx| {
@@ -1370,7 +1371,7 @@ fn test_selection_handles_keep_screen_size_at_different_zooms() {
             &mut state,
             test_arrow([20.0, 40.0], [120.0, 40.0], swatch_ink("Red"), 4.0),
         );
-        state.selection = Some(0);
+        state.selection = Some(SelectedItem::Annotation(0));
         state.set_zoom(zoom);
         run_frame(&ctx, &mut state, Vec::new());
         let canvas = crate::test_support::widget_rect("canvas").expect("the canvas is recorded");

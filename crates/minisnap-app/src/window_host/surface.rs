@@ -8,15 +8,17 @@ use winit::window::{Theme, Window, WindowAttributes, WindowId};
 
 use super::clip::{next_video_deadline, update_clip_video};
 use super::input::{
-    has_pending_release, has_stale_canvas_gesture, interrupt_content_gesture, is_close_shortcut,
-    queue_recording_command, release_command_keys_on_focus_loss, restore_held_events,
-    settle_queue_on_focus_loss, split_pointer_reset_frame,
+    PasteKey, has_pending_release, has_stale_canvas_gesture, interrupt_content_gesture,
+    is_close_shortcut, queue_editor_paste, queue_recording_command,
+    release_command_keys_on_focus_loss, restore_held_events, settle_queue_on_focus_loss,
+    split_pointer_reset_frame,
 };
 use super::texture::{DocumentTextureState, sync_document_texture};
 use super::windows::{editor_frame, records_current_frame};
 use super::{ManagedWindow, WindowContent, WindowHost};
 use crate::clip_state::ClipAction;
 use crate::clip_ui::draw_clip_ui;
+use crate::document_texture::EditorTextures;
 use crate::editor_ui::{EditorAction, configure_egui_fonts, draw_editor_ui};
 use crate::icons;
 use crate::macos::{self, SurfaceLayer};
@@ -229,7 +231,7 @@ fn transparent_alpha_mode(
 pub(super) fn draw_content(
     ctx: &egui::Context,
     content: &mut WindowContent,
-    texture_id: egui::TextureId,
+    textures: &EditorTextures,
     scale_factor: f32,
     destination: UploadDestination,
     clip_frame: Option<egui::TextureId>,
@@ -237,7 +239,7 @@ pub(super) fn draw_content(
 ) -> WindowRedrawAction {
     match content {
         WindowContent::Editor(state) => {
-            match draw_editor_ui(ctx, state, texture_id, scale_factor, destination) {
+            match draw_editor_ui(ctx, state, textures, scale_factor, destination) {
                 EditorAction::None => WindowRedrawAction::None,
                 action => WindowRedrawAction::Editor(action),
             }
@@ -461,6 +463,25 @@ impl WindowHost {
             ..
         } = event
         {
+            let modifiers = managed.egui_state.egui_input().modifiers;
+            if queue_editor_paste(
+                &managed.content,
+                &managed.egui_ctx,
+                PasteKey {
+                    logical: &key_event.logical_key,
+                    physical: key_event.physical_key,
+                    state: key_event.state,
+                    repeat: key_event.repeat,
+                    modifiers,
+                },
+                managed.egui_state.egui_input_mut(),
+            ) {
+                managed.window.request_redraw();
+                return WindowEventOutcome {
+                    consumed: true,
+                    close_requested: false,
+                };
+            }
             let consumed = queue_recording_command(
                 &managed.content,
                 managed.egui_state.egui_input_mut(),
@@ -573,23 +594,23 @@ impl WindowHost {
 
         let mut action = WindowRedrawAction::None;
         let full_output = egui_ctx.run(raw_input, |ctx| {
-            let texture_id = match &mut *content {
+            let textures = match &mut *content {
                 WindowContent::Editor(state) => sync_document_texture(ctx, state, document_texture),
                 // Preferences, the host key prompt, and onboarding draw no
-                // document. `draw_content` still takes an id for every branch,
-                // and these branches never sample it; egui's font atlas stands
-                // in for the missing document texture.
+                // document; their branches never sample the texture ids.
                 WindowContent::Preferences(_)
                 | WindowContent::HostKeyPrompt(_)
                 | WindowContent::Onboarding(_)
                 | WindowContent::Selection(_)
-                | WindowContent::RecordingPanel(_) => egui::TextureId::Managed(0),
-                WindowContent::Clip(_) => clip_frame.unwrap_or(egui::TextureId::Managed(0)),
+                | WindowContent::RecordingPanel(_)
+                | WindowContent::Clip(_) => {
+                    EditorTextures::placeholder(egui::TextureId::Managed(0))
+                }
             };
             action = draw_content(
                 ctx,
                 content,
-                texture_id,
+                &textures,
                 scale_factor,
                 upload_destination,
                 clip_frame,
@@ -597,11 +618,11 @@ impl WindowHost {
             );
             if let WindowContent::Editor(state) = &mut *content {
                 let after = sync_document_texture(ctx, state, document_texture);
-                if after != texture_id {
+                if after != textures {
                     tracing::warn!(
                         after = ?after,
-                        painted = ?texture_id,
-                        "the document texture id changed after the frame drew"
+                        painted = ?textures,
+                        "the document texture ids changed after the frame drew"
                     );
                 }
             }

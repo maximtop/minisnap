@@ -75,24 +75,48 @@ pub fn dim_image(image: &mut RgbaImage) {
 /// Composite a straight-alpha layer over a straight-alpha base, source over.
 pub fn composite_over(base: &mut RgbaImage, layer: &RgbaImage) {
     for (target, source) in base.pixels_mut().zip(layer.pixels()) {
-        let source_alpha = u32::from(source[3]);
-        if source_alpha == 0 {
+        blend_pixel(target, *source);
+    }
+}
+
+/// Composite a straight-alpha layer over a straight-alpha base at `(x, y)`.
+///
+/// Source pixels that land outside the base are clipped away.
+pub fn composite_over_at(base: &mut RgbaImage, layer: &RgbaImage, x: i64, y: i64) {
+    let (base_width, base_height) = base.dimensions();
+    let base_width = i64::from(base_width);
+    let base_height = i64::from(base_height);
+    for (source_x, source_y, source) in layer.enumerate_pixels() {
+        let target_x = x + i64::from(source_x);
+        let target_y = y + i64::from(source_y);
+        if target_x < 0 || target_y < 0 || target_x >= base_width || target_y >= base_height {
             continue;
         }
-        let target_alpha = u32::from(target[3]);
-        let inverse = 255 - source_alpha;
-        // The source alpha above is positive, so the output alpha is too.
-        let output_alpha = source_alpha + (target_alpha * inverse + 127) / 255;
-        let denominator = u64::from(output_alpha) * 255;
-        for channel in 0..3 {
-            let source_term = u64::from(source[channel]) * u64::from(source_alpha) * 255;
-            let target_term =
-                u64::from(target[channel]) * u64::from(target_alpha) * u64::from(inverse);
-            let blended = (source_term + target_term + denominator / 2) / denominator;
-            target[channel] = blended.min(255) as u8;
-        }
-        target[3] = output_alpha.min(255) as u8;
+        blend_pixel(
+            base.get_pixel_mut(target_x as u32, target_y as u32),
+            *source,
+        );
     }
+}
+
+/// Blend one straight-alpha source pixel over one straight-alpha base pixel.
+pub fn blend_pixel(base: &mut Rgba<u8>, source: Rgba<u8>) {
+    let source_alpha = u32::from(source[3]);
+    if source_alpha == 0 {
+        return;
+    }
+    let target_alpha = u32::from(base[3]);
+    let inverse = 255 - source_alpha;
+    // The source alpha above is positive, so the output alpha is too.
+    let output_alpha = source_alpha + (target_alpha * inverse + 127) / 255;
+    let denominator = u64::from(output_alpha) * 255;
+    for channel in 0..3 {
+        let source_term = u64::from(source[channel]) * u64::from(source_alpha) * 255;
+        let target_term = u64::from(base[channel]) * u64::from(target_alpha) * u64::from(inverse);
+        let blended = (source_term + target_term + denominator / 2) / denominator;
+        base[channel] = blended.min(255) as u8;
+    }
+    base[3] = output_alpha.min(255) as u8;
 }
 
 /// Half-open pixel-centre bounds of a rectangle clipped to an image.

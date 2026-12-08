@@ -10,7 +10,7 @@ impl EditorState {
     /// An unchanged colour on the selection only changes the default.
     pub fn set_color(&mut self, color: [u8; 4]) -> Result<(), DocumentError> {
         self.commit_open_text();
-        if let Some(index) = self.selection {
+        if let Some(index) = self.selected_annotation_index() {
             let annotation = match self.document.annotations.get(index) {
                 Some(Annotation::Arrow {
                     start,
@@ -114,7 +114,7 @@ impl EditorState {
 
     fn preview_size(&mut self, kind: SizeKind, size: f32) {
         self.commit_open_text();
-        let Some(index) = self.selection else {
+        let Some(index) = self.selected_annotation_index() else {
             self.set_default_size(kind, size);
             return;
         };
@@ -164,6 +164,7 @@ impl EditorState {
             SizeKind::Stroke => match self.active_tool {
                 ToolKind::Rectangle => self.rectangle_stroke_width = size,
                 ToolKind::Ellipse => self.ellipse_stroke_width = size,
+                ToolKind::Select => {}
                 ToolKind::Arrow
                 | ToolKind::Highlight
                 | ToolKind::Text
@@ -174,6 +175,7 @@ impl EditorState {
             },
             SizeKind::Font => match self.active_tool {
                 ToolKind::Callout => self.callout_font_size = size,
+                ToolKind::Select => {}
                 ToolKind::Arrow
                 | ToolKind::Rectangle
                 | ToolKind::Ellipse

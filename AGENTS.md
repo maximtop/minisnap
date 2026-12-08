@@ -21,6 +21,10 @@
 minisnap is a personal macOS menu bar app written in Rust. It captures a
 screen area or the full screen, or opens an image from the clipboard, in an
 editor window where the user zooms, crops, resizes, and annotates the image.
+The editor holds the screenshot as a stack of equal image layers: `⌘V` pastes
+another clipboard image as a layer, `Select` (`V`) moves and proportionally
+resizes a layer, and the collapsible `Layers` (`L`) panel hides, reorders, and
+deletes layers.
 It also records a screen area or the main display, silently and with the
 cursor, and opens the movie in a result window where the user plays it, trims
 it, and exports MP4 or MOV at a chosen quality. A screenshot result is
@@ -210,11 +214,13 @@ minisnap/
             │   ├── overlay.rs  # Shared canvas overlay layout and frame
             │   ├── fonts.rs    # Embedded and symbol fonts
             │   ├── shortcuts.rs # Keyboard commands and tool bindings
+            │   ├── layers.rs   # Right-side Layers panel and its row actions
             │   └── test_helpers.rs # Shared frame, gesture and painting fixtures
             ├── editor_state/   # Editor state and document edits
             │   ├── mod.rs      # EditorState, tool selection, reopen and file export
             │   ├── tools.rs    # Tools, defaults, swatches and size variants
             │   ├── draft.rs    # Canvas gestures, live drafts and shape commits
+            │   ├── layer_edit.rs # Layer hit testing, proportional resize, paste and order
             │   ├── annotation_edit.rs # Selection, grips and annotation edits
             │   ├── crop.rs     # Crop geometry, hit testing and confirmation
             │   ├── viewport.rs # Transforms, zoom and pan
@@ -399,6 +405,25 @@ minisnap is a long-lived menu bar process. Design for that:
   player wakes it, or once when a background result changes what a window
   shows. A playing result window schedules its next video frame with
   `video_deadline`; a paused one has no deadline.
+- `ImageDocument` is an ordered stack of `ImageLayer` items plus `canvas_size`,
+  not a single base image. Layers share pixels through `Arc<RgbaImage>`, so
+  moving, resizing, hiding, or reordering a layer changes only its `rect`,
+  visibility, or order. Every layer or annotation edit that changes the content
+  bounds refits the canvas and reports a signed `offset` that `EditorState`
+  applies to `pan`. Rendering is three tiers in strict order: visible layers
+  bottom to top, `Blur` and `Spotlight`, then `frozen_ink` and vector ink.
+  `render::compose_layers` copies a single 1:1 layer directly and resamples any
+  scaled layer with `Lanczos3`.
+- `⌘V` in a focused editor outside a text field reads the clipboard on a
+  worker through `spawn_clipboard_paste`. `ClipboardPasteFinished` adds a valid
+  image as a top layer centred in the viewport, selects it, switches to
+  `Select` (`V`), and opens the `Layers` panel at two layers. An empty,
+  text-only, or unreadable clipboard leaves the document and both status slots
+  untouched. `WindowHost` caches one GPU texture per `LayerId`, keeps textures
+  reachable from undo and redo, and builds a single composite texture on the
+  texture worker only when the document has pixel effects or frozen ink. A live
+  layer drag paints the cached layer textures and the effect outlines until the
+  release. See `editor_state/layer_edit.rs` and `editor_ui/layers.rs`.
 - Each editor window owns its `EditorState` and `ImageDocument`, and each
   result window its `ClipState`, `MediaPlayer`, source `TempFileGuard`, cached
   export guard, and video texture, keyed by `WindowId` in `WindowHost`. A
@@ -722,7 +747,9 @@ Rules:
   `AnnotationRect::corners`, `ellipse_contour`, `layout_text`/`TextLayout`,
   `ARROW_TRIANGLES`, `ARROW_OUTLINE_WIDTH`, `arrow_edge_pass_width`,
   `contrast_edge`, `text_edge_reach`, `HIGHLIGHT_ALPHA`,
-  `EMBEDDED_FONT_BYTES`); export always goes through `flatten_document`.
+  `EMBEDDED_FONT_BYTES`); export always goes through `flatten_document`. The
+  canvas paints `render::compose_layers` or the per-layer GPU textures and must
+  match the three-tier export order.
   `effects::apply_effects` and `render::compose_document_pixels` produce the
   screenshot pixels below the ink, shared by export and the editor texture.
   Annotation text on the canvas is laid out with `annotation_font`

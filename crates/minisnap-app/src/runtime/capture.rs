@@ -97,6 +97,29 @@ pub fn execute_clipboard_open(
     sender.send(AppEvent::ClipboardReadFinished { image });
 }
 
+/// Read the clipboard for a `⌘V` paste into one editor window.
+///
+/// A valid image is fitted to the dimension bounds and returned to its window.
+/// An empty clipboard or a failed read leaves the document untouched and shows
+/// no notice, so `⌘V` on a text-only clipboard changes nothing.
+pub fn execute_clipboard_paste(
+    window_id: WindowId,
+    clipboard: &dyn ClipboardBackend,
+    notifier: &dyn Notifier,
+    sender: &dyn EventSender,
+) {
+    let image = match clipboard.read_image() {
+        Ok(Some(image)) => fit_imported_image(image, notifier),
+        Ok(None) => None,
+        Err(err) => {
+            tracing::warn!(error = %err, "the clipboard image could not be read for a paste");
+            None
+        }
+    };
+
+    sender.send(AppEvent::ClipboardPasteFinished { window_id, image });
+}
+
 /// Copy the document for a worker that copies, saves, or uploads it.
 pub fn snapshot_for_export(doc: &ImageDocument) -> ImageDocument {
     doc.snapshot_without_history()
@@ -122,6 +145,18 @@ pub fn spawn_clipboard_open(
 ) {
     std::thread::spawn(move || {
         execute_clipboard_open(clipboard.as_ref(), notifier.as_ref(), &proxy);
+    });
+}
+
+/// Read the clipboard for one `⌘V` paste on a worker thread.
+pub fn spawn_clipboard_paste(
+    window_id: WindowId,
+    clipboard: Arc<dyn ClipboardBackend>,
+    notifier: Arc<dyn Notifier>,
+    proxy: EventLoopProxy<AppEvent>,
+) {
+    std::thread::spawn(move || {
+        execute_clipboard_paste(window_id, clipboard.as_ref(), notifier.as_ref(), &proxy);
     });
 }
 

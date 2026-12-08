@@ -2,19 +2,23 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use image::{Rgba, RgbaImage};
-use minisnap_core::document::Annotation;
-use minisnap_core::render::compose_document_pixels;
+use std::collections::HashMap;
 
-/// Full-resolution pixels and the ordered effects a texture conversion needs.
+use image::{Rgba, RgbaImage};
+use minisnap_core::document::{Annotation, ImageLayer, LayerId};
+use minisnap_core::render::{compose_document_pixels, compose_layers};
+
+/// Full-resolution layers and the ordered effects a texture conversion needs.
 ///
-/// The source drops every live vector annotation, so a worker copies the
-/// screenshot and at most the frozen-ink layer and the effect rectangles, never
-/// unrelated labels or highlights.
+/// The source drops every live vector annotation, so a worker copies the layers
+/// and at most the frozen-ink layer and the effect rectangles, never unrelated
+/// labels or highlights.
 #[derive(Debug, Clone)]
 pub struct TextureSource {
-    /// Screenshot pixels before any effect.
-    pub base: RgbaImage,
+    /// Image layers, bottom of the stack first; hidden ones are skipped.
+    pub layers: Vec<ImageLayer>,
+    /// Size of the canvas the layers compose onto.
+    pub canvas_size: [u32; 2],
     /// Ink frozen by an earlier crop, if one exists.
     pub frozen_ink: Option<RgbaImage>,
     /// Blur and spotlight annotations, already filtered by an omitted index.
@@ -22,15 +26,47 @@ pub struct TextureSource {
 }
 
 impl TextureSource {
-    /// Apply the effects and composite the frozen-ink layer.
+    /// Compose the visible layers, then apply the effects and the frozen ink.
     ///
-    /// A source with no effects and no frozen ink is already the base image, so
-    /// it is returned without the extra copy `compose_document_pixels` makes.
+    /// A source with no effects and no frozen ink is already the composed
+    /// layers, so it skips the extra copy `compose_document_pixels` makes.
     pub fn into_pixels(self) -> RgbaImage {
+        let composed = compose_layers(&self.layers, self.canvas_size);
         if self.effects.is_empty() && self.frozen_ink.is_none() {
-            return self.base;
+            return composed;
         }
-        compose_document_pixels(&self.base, self.frozen_ink.as_ref(), &self.effects)
+        compose_document_pixels(&composed, self.frozen_ink.as_ref(), &self.effects)
+    }
+}
+
+/// GPU textures one editor frame paints with.
+///
+/// `composite` is the baked frame for a document with pixel effects or frozen
+/// ink. Without those, `layers` holds one texture per visible layer and the
+/// canvas draws them itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditorTextures {
+    /// Baked composition, when the document has pixel effects or frozen ink.
+    pub composite: Option<egui::TextureId>,
+    /// One texture per image layer, keyed by the layer identity.
+    pub layers: HashMap<LayerId, egui::TextureId>,
+    /// Transparent 1x1 texture shown while a layer or the composition converts.
+    pub placeholder: egui::TextureId,
+}
+
+impl EditorTextures {
+    /// Textures that hold only the placeholder.
+    pub fn placeholder(id: egui::TextureId) -> Self {
+        Self {
+            composite: None,
+            layers: HashMap::new(),
+            placeholder: id,
+        }
+    }
+
+    /// Texture painted for one image layer.
+    pub fn layer_id(&self, id: LayerId) -> Option<egui::TextureId> {
+        self.layers.get(&id).copied()
     }
 }
 

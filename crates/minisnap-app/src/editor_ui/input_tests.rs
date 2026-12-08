@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use egui::Pos2;
+use image::{Rgba, RgbaImage};
 use minisnap_core::config::UploadDestination;
 use minisnap_core::document::{Annotation, AnnotationRect, CropRect, EditCommand};
 
@@ -16,6 +19,7 @@ use super::super::test_helpers::{
     test_state, test_text, text_centre,
 };
 use super::super::text_edit::inline_text_id;
+use crate::editor_state::SelectedItem;
 
 #[test]
 fn test_canvas_click_commits_active_text_draft_instead_of_replacing_it() {
@@ -528,7 +532,11 @@ fn test_arrow_click_selects_in_each_drawing_tool() {
 
         click_canvas_at(&ctx, &mut state, midpoint);
 
-        assert_eq!(state.selection, Some(0), "{tool:?} must select the arrow");
+        assert_eq!(
+            state.selection,
+            Some(SelectedItem::Annotation(0)),
+            "{tool:?} must select the arrow"
+        );
         assert_eq!(state.active_tool, tool, "the click must keep the tool");
         assert!(
             state.active_draft.is_none(),
@@ -556,7 +564,7 @@ fn test_click_with_subthreshold_motion_preserves_geometry_and_history() {
     run_frame(&ctx, &mut state, vec![egui::Event::PointerMoved(end)]);
     run_frame(&ctx, &mut state, vec![pointer_button(end, false)]);
 
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
     assert!(state.active_draft.is_none());
     assert_eq!(state.document.annotations[0], original);
     assert!(
@@ -576,7 +584,7 @@ fn test_empty_press_keeps_each_drawing_tool_behavior() {
             &mut state,
             test_arrow([10.0, 10.0], [40.0, 10.0], swatch_ink("Red"), 4.0),
         );
-        state.selection = Some(0);
+        state.selection = Some(SelectedItem::Annotation(0));
         let transform = settled_canvas_transform(&ctx, &mut state);
         let empty = Pos2::from(transform.image_to_screen([160.0, 120.0]));
 
@@ -670,7 +678,7 @@ fn test_arrow_drag_release_outside_canvas_commits() {
         swatch_ink("Red"),
         4.0,
     );
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
     assert_eq!(
         state.document.annotations,
         vec![expected],
@@ -687,7 +695,7 @@ fn test_pointer_handle_rotates_a_label_at_the_top_edge() {
     let mut state = test_state(200, 150);
     let annotation = test_text([20.0, 0.0], "turn", 0.0);
     add_test_text(&mut state, annotation.clone());
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     let transform = settled_canvas_transform(&ctx, &mut state);
     let centre = text_centre(&annotation);
     let handle = EditorState::text_rotation_handle(&annotation, transform.points_per_pixel())
@@ -704,7 +712,11 @@ fn test_pointer_handle_rotates_a_label_at_the_top_edge() {
     run_frame(&ctx, &mut state, vec![egui::Event::PointerMoved(target)]);
     run_frame(&ctx, &mut state, vec![pointer_button(target, false)]);
 
-    assert_eq!(state.selection, Some(0), "the handle press keeps the label");
+    assert_eq!(
+        state.selection,
+        Some(SelectedItem::Annotation(0)),
+        "the handle press keeps the label"
+    );
     match &state.document.annotations[0] {
         Annotation::Text {
             rotation_radians, ..
@@ -775,7 +787,7 @@ fn test_resize_double_click_does_not_start_text_edit() {
         "a double click with Resize open must not start the text editor"
     );
     assert_eq!(state.document.annotations.len(), 1);
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
 }
 
 #[test]
@@ -797,7 +809,7 @@ fn test_text_tool_drag_on_arrow_moves_it_instead_of_opening_a_field() {
     run_frame(&ctx, &mut state, vec![pointer_button(target, false)]);
     run_frame(&ctx, &mut state, Vec::new());
 
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
     assert!(
         state.active_draft.is_none(),
         "a drag on an arrow must not open a text field"
@@ -840,7 +852,11 @@ fn test_one_frame_tap_selects_the_arrow_without_arming_a_drag() {
         ],
     );
 
-    assert_eq!(state.selection, Some(0), "a tap must select");
+    assert_eq!(
+        state.selection,
+        Some(SelectedItem::Annotation(0)),
+        "a tap must select"
+    );
     assert!(
         state.active_draft.is_none(),
         "a tap must not leave a drag armed"
@@ -878,7 +894,7 @@ fn test_one_frame_move_resolves_the_hit_at_the_press_position() {
 
     assert_eq!(
         state.selection,
-        Some(0),
+        Some(SelectedItem::Annotation(0)),
         "the press position, not the moved position, must pick the arrow"
     );
     assert!(state.active_draft.is_none());
@@ -1318,7 +1334,11 @@ fn test_a_real_double_click_on_a_label_still_edits_with_drawing_tools() {
         click_canvas_at(&ctx, &mut state, target);
         click_canvas_at(&ctx, &mut state, target);
 
-        assert_eq!(state.selection, Some(0), "{tool:?} must select the label");
+        assert_eq!(
+            state.selection,
+            Some(SelectedItem::Annotation(0)),
+            "{tool:?} must select the label"
+        );
         assert!(
             matches!(state.active_draft, Some(ActiveDraft::Text(_))),
             "{tool:?} must open the label editor on a real double-click"
@@ -1582,7 +1602,7 @@ fn test_press_on_an_overlay_over_an_arrow_neither_selects_nor_deselects() {
 
     // Move the arrow off the pill and keep it selected: the overlay press must
     // not clear the selection either.
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.document.annotations[0] = test_arrow(
         [under_pill[0] - 40.0, under_pill[1] + 200.0],
         [under_pill[0] + 40.0, under_pill[1] + 200.0],
@@ -1593,7 +1613,7 @@ fn test_press_on_an_overlay_over_an_arrow_neither_selects_nor_deselects() {
     run_frame(&ctx, &mut state, vec![pointer_button(center, false)]);
     assert_eq!(
         state.selection,
-        Some(0),
+        Some(SelectedItem::Annotation(0)),
         "a press on the status pill must not clear the selection"
     );
 }
@@ -2070,4 +2090,43 @@ fn test_holding_still_on_a_blur_does_not_arm_the_omission() {
     );
     run_frame_at_time(&ctx, &mut state, 1.4, Vec::new());
     assert_eq!(state.texture_key().omitted_effect, None);
+}
+
+#[test]
+fn test_select_tool_click_selects_top_visible_layer_and_delete_removes_it() {
+    let ctx = editor_context();
+    let mut state = test_state(200, 150);
+    let rect = AnnotationRect::from_corners([50.0, 50.0], [100.0, 100.0])
+        .expect("the test rect is finite");
+    state
+        .document
+        .apply(EditCommand::AddLayer {
+            pixels: Arc::new(RgbaImage::from_pixel(50, 50, Rgba([10, 20, 30, 255]))),
+            rect,
+            name: "Image 2".to_string(),
+        })
+        .expect("the second layer is added");
+    let id = state
+        .document
+        .layers()
+        .last()
+        .expect("the added layer is last")
+        .id;
+    state.select_tool(ToolKind::Select);
+
+    let transform = settled_canvas_transform(&ctx, &mut state);
+    let target = Pos2::from(transform.image_to_screen([75.0, 75.0]));
+    click_canvas_at(&ctx, &mut state, target);
+
+    assert_eq!(
+        state.selection,
+        Some(SelectedItem::Layer(id)),
+        "a click on the top visible layer selects it"
+    );
+    assert!(
+        state.delete_selection().expect("the layer is deletable"),
+        "Delete removes the selected layer"
+    );
+    assert_eq!(state.document.layers().len(), 1);
+    assert_eq!(state.selection, None);
 }

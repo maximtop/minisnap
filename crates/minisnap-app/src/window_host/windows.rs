@@ -21,6 +21,7 @@ use super::{
     WindowContent, WindowHost,
 };
 use crate::clip_state::ClipState;
+use crate::document_texture::EditorTextures;
 use crate::editor_state::{ActiveDraft, EditorState};
 use crate::editor_ui::draw_editor_ui;
 use crate::editor_window::{ScreenRect, editor_frame_from_physical, place_editor_window};
@@ -100,7 +101,7 @@ fn editor_document_on_close(
             draw_editor_ui(
                 ctx,
                 &mut state,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 scale_factor,
                 destination,
             );

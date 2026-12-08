@@ -2,6 +2,7 @@ mod annotation_edit;
 mod crop;
 mod draft;
 mod history;
+mod layer_edit;
 mod resize;
 mod status;
 mod style;
@@ -24,8 +25,10 @@ pub(crate) use crop::{CROP_HANDLE_INSIDE_SHARE, CROP_HANDLE_SIZE_PT};
 use draft::CanvasGestures;
 pub(crate) use draft::{
     ActiveDraft, ArrowDraft, BoxDraft, CalloutDraft, Corner, DrawModifiers, Grip, HighlightDraft,
-    InlinePointerDrag, ShapePress, TextDraft, TextPlacement, snap_to_45, square_target,
+    InlinePointerDrag, LayerGrip, ShapePress, TextDraft, TextPlacement, snap_to_45, square_target,
 };
+pub(crate) use layer_edit::{SelectTarget, SelectedItem};
+pub(crate) use minisnap_core::document::LayerId;
 use resize::ResizeDraft;
 use status::NewestStatus;
 pub(crate) use status::{
@@ -100,8 +103,12 @@ pub struct EditorState {
     pub active_draft: Option<ActiveDraft>,
     /// Pointer gesture state for this editor.
     pub(crate) gestures: CanvasGestures,
-    /// Index of the selected annotation in [`ImageDocument::annotations`].
-    pub selection: Option<usize>,
+    /// The selected annotation or image layer.
+    pub selection: Option<SelectedItem>,
+    /// Whether the right-side `Layers` panel is open.
+    pub layers_panel_open: bool,
+    /// Size of the canvas the editor drew last, in points.
+    last_canvas_size: [f32; 2],
     pub resize_popover: Option<ResizeDraft>,
     /// Progress, copied link, or failure of the last upload.
     pub upload_status: Option<UploadStatus>,
@@ -121,6 +128,8 @@ pub struct EditorState {
 impl EditorState {
     /// Open a document with the remembered styles and Arrow selected.
     pub fn new(document: ImageDocument, defaults: ToolDefaults) -> Self {
+        let layers_panel_open = document.layers().len() >= 2;
+        let last_canvas_size = [document.width() as f32, document.height() as f32];
         let mut state = Self {
             document,
             active_tool: ToolKind::default(),
@@ -143,6 +152,8 @@ impl EditorState {
             active_draft: None,
             gestures: CanvasGestures::default(),
             selection: None,
+            layers_panel_open,
+            last_canvas_size,
             resize_popover: None,
             upload_status: None,
             notice: None,
@@ -226,6 +237,22 @@ impl EditorState {
     pub(crate) fn into_reopen_document(mut self) -> ImageDocument {
         self.commit_open_text();
         self.document.without_history()
+    }
+
+    /// Index of the selected annotation, when an annotation is selected.
+    pub fn selected_annotation_index(&self) -> Option<usize> {
+        match self.selection {
+            Some(SelectedItem::Annotation(index)) => Some(index),
+            Some(SelectedItem::Layer(_)) | None => None,
+        }
+    }
+
+    /// Identity of the selected image layer, when a layer is selected.
+    pub fn selected_layer_id(&self) -> Option<LayerId> {
+        match self.selection {
+            Some(SelectedItem::Layer(id)) => Some(id),
+            Some(SelectedItem::Annotation(_)) | None => None,
+        }
     }
 }
 

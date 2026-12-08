@@ -1,3 +1,7 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Rgba, RgbaImage};
 
@@ -91,6 +95,41 @@ impl AnnotationRect {
         self.min[1] *= scale_y;
         self.max[1] *= scale_y;
     }
+}
+
+/// Process-unique identity of one image layer.
+///
+/// The editor caches a GPU texture per layer by this id, so an id is never
+/// reused after its layer is removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LayerId(pub u64);
+
+/// Next identity handed out by [`LayerId::next`].
+static NEXT_LAYER_ID: AtomicU64 = AtomicU64::new(1);
+
+impl LayerId {
+    /// Allocate the next unused layer identity.
+    pub fn next() -> Self {
+        Self(NEXT_LAYER_ID.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// One screenshot in the document, placed on the canvas by `rect`.
+///
+/// Scaling a layer changes `rect` only: `pixels` is shared through an `Arc` and
+/// never resampled, so repeated resizes keep the original sharpness.
+#[derive(Debug, Clone)]
+pub struct ImageLayer {
+    /// Identity used by history and the GPU texture cache.
+    pub id: LayerId,
+    /// Full-resolution source pixels, shared with snapshots and export workers.
+    pub pixels: Arc<RgbaImage>,
+    /// Position and display size on the canvas, in image pixels.
+    pub rect: AnnotationRect,
+    /// Whether the layer is drawn and included in the canvas bounds.
+    pub visible: bool,
+    /// Name shown in the Layers panel, for example `Image 1`.
+    pub name: String,
 }
 
 /// One annotation on the base image.
@@ -246,6 +285,41 @@ pub enum EditCommand {
         /// Position of the annotation to remove.
         index: usize,
     },
+    /// Add a new image layer on top of the stack.
+    AddLayer {
+        /// Source pixels.
+        pixels: Arc<RgbaImage>,
+        /// Position and display size on the canvas.
+        rect: AnnotationRect,
+        /// Name shown in the Layers panel.
+        name: String,
+    },
+    /// Move or scale one layer; the pixel buffer is untouched.
+    TransformLayer {
+        /// Layer to change.
+        id: LayerId,
+        /// New position and display size.
+        rect: AnnotationRect,
+    },
+    /// Show or hide one layer.
+    SetLayerVisibility {
+        /// Layer to change.
+        id: LayerId,
+        /// Whether the layer should be drawn.
+        visible: bool,
+    },
+    /// Move one layer to a new stack index; the last index is the top.
+    ReorderLayer {
+        /// Layer to move.
+        id: LayerId,
+        /// Destination index in the stack.
+        to_index: usize,
+    },
+    /// Remove one layer from the document.
+    RemoveLayer {
+        /// Layer to remove.
+        id: LayerId,
+    },
     /// Crop the image to `rect`.
     Crop(CropRect),
     /// Resize the image to `spec`.
@@ -263,6 +337,16 @@ pub enum DocumentError {
     InvalidAnnotationIndex { index: usize },
     #[error("annotation geometry must be finite and its box must have area")]
     InvalidAnnotationGeometry,
+    #[error("layer {id:?} does not exist")]
+    InvalidLayerId { id: LayerId },
+    #[error("layer geometry must be finite and its box must have area")]
+    InvalidLayerGeometry,
+    #[error("the last visible layer cannot be hidden")]
+    CannotHideLastVisibleLayer,
+    #[error("the last visible layer cannot be removed")]
+    CannotRemoveLastVisibleLayer,
+    #[error("canvas {width}x{height} must be within 1..=16384 pixels")]
+    CanvasTooLarge { width: u32, height: u32 },
     #[error("could not measure the annotation: {0}")]
     AnnotationBounds(String),
     #[error("could not render the cropped annotations: {0}")]
@@ -271,22 +355,19 @@ pub enum DocumentError {
 
 #[derive(Clone)]
 enum UndoSnapshot {
-    /// Only annotations changed; the pixel buffer is shared with the live document.
+    /// Only annotations changed; the pixel buffers are shared with the live
+    /// document.
     Annotations(Vec<Annotation>),
-    /// The image gained transparent padding for an annotation. No pixels are
-    /// copied; the snapshot keeps the annotations of the state it restores.
-    Growth {
-        before_size: [u32; 2],
-        after_size: [u32; 2],
-        padding: [u32; 2],
-        annotations: Vec<Annotation>,
-    },
-    /// The pixel buffer changed, so the whole document has to be restored.
-    Full {
-        base_image: RgbaImage,
-        /// Ink frozen by an earlier crop, full-size and transparent elsewhere.
+    /// The layer stack, the canvas size, the frozen ink, or the annotations
+    /// changed. `undo_offset` is the signed canvas shift the edit applied, and
+    /// `refit` says whether undo and redo report it as a shifted step.
+    Structural {
+        layers: Vec<ImageLayer>,
+        canvas_size: [u32; 2],
+        undo_offset: [i32; 2],
         frozen_ink: Option<RgbaImage>,
         annotations: Vec<Annotation>,
+        refit: bool,
     },
 }
 
@@ -316,23 +397,30 @@ pub struct AppliedEdit {
     /// Whether the image dimensions changed.
     pub size_changed: bool,
     /// Whether the pixels the editor uploads as its texture must be rebuilt:
-    /// the base image, the frozen ink layer, or the ordered effect sequence.
+    /// the composed layers, the frozen ink layer, or the ordered effect
+    /// sequence.
     pub texture_changed: bool,
-    /// `[left, top]` padding added by annotation growth, otherwise `[0, 0]`.
-    pub offset: [u32; 2],
+    /// Signed `[left, top]` shift the edit applied to the canvas, otherwise
+    /// `[0, 0]`.
+    pub offset: [i32; 2],
 }
 
 /// Image pixels plus annotations and undo/redo history.
 pub struct ImageDocument {
-    pub base_image: RgbaImage,
+    /// Image layers, bottom of the stack first.
+    pub layers: Vec<ImageLayer>,
+    /// Size of the canvas the layers are composed onto.
+    pub canvas_size: [u32; 2],
     /// Vector ink frozen into pixels by an earlier crop.
     ///
-    /// The layer is full-size and transparent outside the frozen ink, so the
-    /// screenshot base can carry pixel effects without blurring that ink.
+    /// The layer is canvas-sized and transparent outside the frozen ink, so the
+    /// screenshot can carry pixel effects without blurring that ink.
     pub frozen_ink: Option<RgbaImage>,
     pub annotations: Vec<Annotation>,
     undo_stack: Vec<UndoSnapshot>,
     redo_stack: Vec<UndoSnapshot>,
+    /// Number the next added layer takes in its name.
+    next_layer_number: u64,
 }
 
 /// Compute the missing dimension of an aspect-ratio locked resize.
@@ -459,21 +547,71 @@ impl ImageDocument {
     /// The editor needs a size inside [`MIN_IMAGE_DIM`]..=[`MAX_IMAGE_DIM`], so
     /// an imported image goes through [`compute_import_size`] first.
     pub fn new(image: RgbaImage) -> Self {
+        let width = image.width();
+        let height = image.height();
+        let layer = ImageLayer {
+            id: LayerId::next(),
+            pixels: Arc::new(image),
+            rect: AnnotationRect {
+                min: [0.0, 0.0],
+                max: [width as f32, height as f32],
+            },
+            visible: true,
+            name: "Image 1".to_string(),
+        };
         Self {
-            base_image: image,
+            layers: vec![layer],
+            canvas_size: [width, height],
             frozen_ink: None,
             annotations: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            next_layer_number: 2,
         }
     }
 
     pub fn width(&self) -> u32 {
-        self.base_image.width()
+        self.canvas_size[0]
     }
 
     pub fn height(&self) -> u32 {
-        self.base_image.height()
+        self.canvas_size[1]
+    }
+
+    /// The layers in stack order, bottom first.
+    pub fn layers(&self) -> &[ImageLayer] {
+        &self.layers
+    }
+
+    /// Number of layers that are currently drawn.
+    pub fn visible_layer_count(&self) -> usize {
+        self.layers.iter().filter(|layer| layer.visible).count()
+    }
+
+    /// Look up a layer by identity.
+    pub fn layer_by_id(&self, id: LayerId) -> Option<&ImageLayer> {
+        self.layers.iter().find(|layer| layer.id == id)
+    }
+
+    /// Position of a layer in the stack.
+    pub fn layer_index(&self, id: LayerId) -> Option<usize> {
+        self.layers.iter().position(|layer| layer.id == id)
+    }
+
+    /// Name the next added layer takes, for example `Image 2`.
+    pub fn next_layer_name(&self) -> String {
+        format!("Image {}", self.next_layer_number)
+    }
+
+    /// Every layer identity the document or its history still references.
+    pub fn referenced_layer_ids(&self) -> HashSet<LayerId> {
+        let mut ids: HashSet<LayerId> = self.layers.iter().map(|layer| layer.id).collect();
+        for snapshot in self.undo_stack.iter().chain(self.redo_stack.iter()) {
+            if let UndoSnapshot::Structural { layers, .. } = snapshot {
+                ids.extend(layers.iter().map(|layer| layer.id));
+            }
+        }
+        ids
     }
 
     /// Copy the pixels and annotations without the undo or redo history.
@@ -482,11 +620,13 @@ impl ImageDocument {
     /// sees the same pixel buffers the editor shows.
     pub fn snapshot_without_history(&self) -> Self {
         Self {
-            base_image: self.base_image.clone(),
+            layers: self.layers.clone(),
+            canvas_size: self.canvas_size,
             frozen_ink: self.frozen_ink.clone(),
             annotations: self.annotations.clone(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            next_layer_number: self.next_layer_number,
         }
     }
 
@@ -507,8 +647,10 @@ impl ImageDocument {
 
     /// Apply one edit and report whether it changed the size, the padding, or
     /// the pixels the editor draws as its texture.
+    /// Apply one edit and report whether it changed the size, the canvas
+    /// offset, or the pixels the editor draws as its texture.
     pub fn apply(&mut self, cmd: EditCommand) -> Result<AppliedEdit, DocumentError> {
-        let old_size = [self.width(), self.height()];
+        let old_size = self.canvas_size;
         let mut offset = [0, 0];
 
         let texture_changed = match cmd {
@@ -524,32 +666,37 @@ impl ImageDocument {
                     annotation_bounds(&annotation)
                         .map_err(|err| DocumentError::AnnotationBounds(err.to_string()))?
                 };
-                let old = old_size;
-                let (padding, new) = match bounds {
-                    Some(bounds) => growth_padding(bounds, old[0], old[1]),
-                    None => ([0, 0], old),
-                };
-
-                if new == old {
-                    self.push_annotation_snapshot();
-                    self.annotations.push(annotation);
-                } else {
-                    let before_annotations = self.annotations.clone();
-                    self.base_image = padded_image(&self.base_image, new, padding);
-                    if let Some(frozen) = self.frozen_ink.as_ref() {
-                        self.frozen_ink = Some(padded_image(frozen, new, padding));
+                match bounds {
+                    Some(bounds) => {
+                        let (padding, new) = growth_padding(bounds, old_size[0], old_size[1]);
+                        if new == old_size {
+                            self.push_annotation_snapshot();
+                            self.annotations.push(annotation);
+                        } else {
+                            let delta = [padding[0] as i32, padding[1] as i32];
+                            self.push_structural_snapshot(delta, true);
+                            shift_layers(&mut self.layers, padding[0] as f32, padding[1] as f32);
+                            self.frozen_ink = self
+                                .frozen_ink
+                                .take()
+                                .map(|layer| place_on_canvas(&layer, new, delta));
+                            self.canvas_size = new;
+                            self.annotations.push(annotation);
+                            shift_annotations(
+                                &mut self.annotations,
+                                padding[0] as f32,
+                                padding[1] as f32,
+                            );
+                            offset = delta;
+                        }
+                        new != old_size || effect_changed
                     }
-                    self.annotations.push(annotation);
-                    shift_annotations(&mut self.annotations, padding[0] as f32, padding[1] as f32);
-                    self.undo_stack.push(UndoSnapshot::Growth {
-                        before_size: old,
-                        after_size: new,
-                        padding,
-                        annotations: before_annotations,
-                    });
-                    offset = padding;
+                    None => {
+                        self.push_annotation_snapshot();
+                        self.annotations.push(annotation);
+                        effect_changed
+                    }
                 }
-                new != old || effect_changed
             }
             EditCommand::UpdateAnnotation { index, annotation } => {
                 if index >= self.annotations.len() {
@@ -572,12 +719,143 @@ impl ImageDocument {
                 self.annotations.remove(index);
                 effect_changed
             }
+            EditCommand::AddLayer { pixels, rect, name } => {
+                validate_layer_rect(rect)?;
+                if pixels.width() == 0 || pixels.height() == 0 {
+                    return Err(DocumentError::InvalidLayerGeometry);
+                }
+                let bounds = union_content_bounds(
+                    self.layers
+                        .iter()
+                        .filter(|layer| layer.visible)
+                        .map(|layer| layer.rect)
+                        .chain(std::iter::once(rect)),
+                    self.frozen_ink.as_ref(),
+                    &self.annotations,
+                )?;
+                let (new_size, delta) = canvas_for_bounds(bounds)?;
+                self.push_structural_snapshot(delta, true);
+                self.next_layer_number += 1;
+                self.layers.push(ImageLayer {
+                    id: LayerId::next(),
+                    pixels,
+                    rect,
+                    visible: true,
+                    name,
+                });
+                self.apply_refit(new_size, delta);
+                offset = delta;
+                true
+            }
+            EditCommand::TransformLayer { id, rect } => {
+                let Some(index) = self.layer_index(id) else {
+                    return Err(DocumentError::InvalidLayerId { id });
+                };
+                validate_layer_rect(rect)?;
+                if self.layers[index].rect == rect {
+                    return Ok(AppliedEdit {
+                        size_changed: false,
+                        texture_changed: false,
+                        offset: [0, 0],
+                    });
+                }
+                let bounds = union_content_bounds(
+                    self.layers
+                        .iter()
+                        .filter(|layer| layer.visible)
+                        .map(|layer| if layer.id == id { rect } else { layer.rect }),
+                    self.frozen_ink.as_ref(),
+                    &self.annotations,
+                )?;
+                let (new_size, delta) = canvas_for_bounds(bounds)?;
+                self.push_structural_snapshot(delta, true);
+                self.layers[index].rect = rect;
+                self.apply_refit(new_size, delta);
+                offset = delta;
+                true
+            }
+            EditCommand::SetLayerVisibility { id, visible } => {
+                let Some(index) = self.layer_index(id) else {
+                    return Err(DocumentError::InvalidLayerId { id });
+                };
+                if self.layers[index].visible == visible {
+                    return Ok(AppliedEdit {
+                        size_changed: false,
+                        texture_changed: false,
+                        offset: [0, 0],
+                    });
+                }
+                if !visible && self.visible_layer_count() == 1 {
+                    return Err(DocumentError::CannotHideLastVisibleLayer);
+                }
+                let bounds = union_content_bounds(
+                    self.layers
+                        .iter()
+                        .filter(|layer| {
+                            if layer.id == id {
+                                visible
+                            } else {
+                                layer.visible
+                            }
+                        })
+                        .map(|layer| layer.rect),
+                    self.frozen_ink.as_ref(),
+                    &self.annotations,
+                )?;
+                let (new_size, delta) = canvas_for_bounds(bounds)?;
+                self.push_structural_snapshot(delta, true);
+                self.layers[index].visible = visible;
+                self.apply_refit(new_size, delta);
+                offset = delta;
+                true
+            }
+            EditCommand::ReorderLayer { id, to_index } => {
+                let Some(index) = self.layer_index(id) else {
+                    return Err(DocumentError::InvalidLayerId { id });
+                };
+                let last = self.layers.len().saturating_sub(1);
+                let to_index = to_index.min(last);
+                if to_index == index {
+                    return Ok(AppliedEdit {
+                        size_changed: false,
+                        texture_changed: false,
+                        offset: [0, 0],
+                    });
+                }
+                self.push_structural_snapshot([0, 0], false);
+                let layer = self.layers.remove(index);
+                self.layers.insert(to_index, layer);
+                true
+            }
+            EditCommand::RemoveLayer { id } => {
+                let Some(index) = self.layer_index(id) else {
+                    return Err(DocumentError::InvalidLayerId { id });
+                };
+                if self.layers[index].visible && self.visible_layer_count() == 1 {
+                    return Err(DocumentError::CannotRemoveLastVisibleLayer);
+                }
+                let bounds = union_content_bounds(
+                    self.layers
+                        .iter()
+                        .filter(|layer| layer.id != id && layer.visible)
+                        .map(|layer| layer.rect),
+                    self.frozen_ink.as_ref(),
+                    &self.annotations,
+                )?;
+                let (new_size, delta) = canvas_for_bounds(bounds)?;
+                self.push_structural_snapshot(delta, true);
+                self.layers.remove(index);
+                self.apply_refit(new_size, delta);
+                offset = delta;
+                true
+            }
             EditCommand::Crop(rect) => {
                 let (x, y, width, height) = self.clamped_crop(rect)?;
                 let crop = self.plan_crop(x, y, width, height)?;
+                let composed = crate::render::compose_layers(&self.layers, self.canvas_size);
 
                 let mut cropped_base = if crop.blur_prefix.is_empty() {
-                    imageops::crop_imm(&self.base_image, x, y, width, height).to_image()
+                    imageops::crop_imm(&composed, x, y, width, height).to_image()
                 } else {
                     // The blur prefix runs on the screenshot before the crop, so
                     // its kernel keeps the neighbourhood outside the new edge.
@@ -594,7 +872,7 @@ impl ImageDocument {
                         .min(self.height())
                         .saturating_sub(source_y);
                     let sub_image = imageops::crop_imm(
-                        &self.base_image,
+                        &composed,
                         source_x,
                         source_y,
                         source_width,
@@ -626,14 +904,20 @@ impl ImageDocument {
                     }
                 }
 
-                let old_image = std::mem::replace(&mut self.base_image, cropped_base);
-                let old_frozen = std::mem::replace(&mut self.frozen_ink, frozen);
-                let old_annotations = std::mem::replace(&mut self.annotations, crop.kept);
-                self.undo_stack.push(UndoSnapshot::Full {
-                    base_image: old_image,
-                    frozen_ink: old_frozen,
-                    annotations: old_annotations,
-                });
+                self.push_structural_snapshot([0, 0], false);
+                self.layers = vec![ImageLayer {
+                    id: LayerId::next(),
+                    pixels: Arc::new(cropped_base),
+                    rect: AnnotationRect {
+                        min: [0.0, 0.0],
+                        max: [width as f32, height as f32],
+                    },
+                    visible: true,
+                    name: "Image 1".to_string(),
+                }];
+                self.canvas_size = [width, height];
+                self.frozen_ink = frozen;
+                self.annotations = crop.kept;
                 true
             }
             EditCommand::Resize(spec) => {
@@ -646,25 +930,21 @@ impl ImageDocument {
 
                 let scale_x = spec.width as f32 / self.width() as f32;
                 let scale_y = spec.height as f32 / self.height() as f32;
-                let old_image = std::mem::replace(&mut self.base_image, RgbaImage::new(0, 0));
-                let old_frozen = std::mem::take(&mut self.frozen_ink);
-                let old_annotations = self.annotations.clone();
-                self.base_image = resample_image(&old_image, spec.width, spec.height);
-                self.frozen_ink = old_frozen
-                    .as_ref()
-                    .map(|layer| resample_image(layer, spec.width, spec.height));
+                self.push_structural_snapshot([0, 0], false);
+                for layer in &mut self.layers {
+                    layer.rect.scale(scale_x, scale_y);
+                }
+                self.canvas_size = [spec.width, spec.height];
+                if let Some(frozen) = self.frozen_ink.as_ref() {
+                    self.frozen_ink = Some(resample_image(frozen, spec.width, spec.height));
+                }
                 scale_annotations(&mut self.annotations, scale_x, scale_y);
-                self.undo_stack.push(UndoSnapshot::Full {
-                    base_image: old_image,
-                    frozen_ink: old_frozen,
-                    annotations: old_annotations,
-                });
                 true
             }
         };
 
         self.redo_stack.clear();
-        let new_size = [self.width(), self.height()];
+        let new_size = self.canvas_size;
         Ok(AppliedEdit {
             size_changed: new_size != old_size,
             texture_changed: texture_changed || new_size != old_size,
@@ -672,56 +952,28 @@ impl ImageDocument {
         })
     }
 
+    /// Shift the whole canvas so its content starts at `[0, 0]`.
+    fn apply_refit(&mut self, new_size: [u32; 2], delta: [i32; 2]) {
+        if delta == [0, 0] && new_size == self.canvas_size {
+            return;
+        }
+        shift_layers(&mut self.layers, delta[0] as f32, delta[1] as f32);
+        shift_annotations(&mut self.annotations, delta[0] as f32, delta[1] as f32);
+        self.frozen_ink = self
+            .frozen_ink
+            .take()
+            .map(|layer| place_on_canvas(&layer, new_size, delta));
+        self.canvas_size = new_size;
+    }
+
     /// Undo one edit and report what the step changed in the document.
     pub fn undo(&mut self) -> HistoryStep {
         let Some(previous) = self.undo_stack.pop() else {
             return HistoryStep::Empty;
         };
-
-        match previous {
-            UndoSnapshot::Growth {
-                before_size,
-                after_size,
-                padding,
-                annotations,
-            } => {
-                let current = std::mem::replace(&mut self.annotations, annotations);
-                self.base_image = imageops::crop_imm(
-                    &self.base_image,
-                    padding[0],
-                    padding[1],
-                    before_size[0],
-                    before_size[1],
-                )
-                .to_image();
-                if let Some(frozen) = self.frozen_ink.as_ref() {
-                    self.frozen_ink = Some(
-                        imageops::crop_imm(
-                            frozen,
-                            padding[0],
-                            padding[1],
-                            before_size[0],
-                            before_size[1],
-                        )
-                        .to_image(),
-                    );
-                }
-                self.redo_stack.push(UndoSnapshot::Growth {
-                    before_size,
-                    after_size,
-                    padding,
-                    annotations: current,
-                });
-                HistoryStep::Shifted {
-                    offset: [-(padding[0] as i32), -(padding[1] as i32)],
-                }
-            }
-            other => {
-                let (current, step) = self.swap_plain(other);
-                self.redo_stack.push(current);
-                step
-            }
-        }
+        let (current, step) = self.swap_snapshot(previous, true);
+        self.redo_stack.push(current);
+        step
     }
 
     /// Redo one edit and report what the step changed in the document.
@@ -729,49 +981,24 @@ impl ImageDocument {
         let Some(next) = self.redo_stack.pop() else {
             return HistoryStep::Empty;
         };
-
-        match next {
-            UndoSnapshot::Growth {
-                before_size,
-                after_size,
-                padding,
-                annotations,
-            } => {
-                let current = std::mem::replace(&mut self.annotations, annotations);
-                self.base_image = padded_image(&self.base_image, after_size, padding);
-                if let Some(frozen) = self.frozen_ink.as_ref() {
-                    self.frozen_ink = Some(padded_image(frozen, after_size, padding));
-                }
-                self.undo_stack.push(UndoSnapshot::Growth {
-                    before_size,
-                    after_size,
-                    padding,
-                    annotations: current,
-                });
-                HistoryStep::Shifted {
-                    offset: [padding[0] as i32, padding[1] as i32],
-                }
-            }
-            other => {
-                let (current, step) = self.swap_plain(other);
-                self.undo_stack.push(current);
-                step
-            }
-        }
+        let (current, step) = self.swap_snapshot(next, false);
+        self.undo_stack.push(current);
+        step
     }
 
-    /// Swap an annotation or full snapshot with the live state and report the
-    /// step the swap makes.
-    fn swap_plain(&mut self, snapshot: UndoSnapshot) -> (UndoSnapshot, HistoryStep) {
+    /// Swap a snapshot with the live state and report the step the swap makes.
+    fn swap_snapshot(
+        &mut self,
+        snapshot: UndoSnapshot,
+        undoing: bool,
+    ) -> (UndoSnapshot, HistoryStep) {
         match snapshot {
             UndoSnapshot::Annotations(annotations) => {
                 let effects_changed =
                     effect_signature(&annotations) != effect_signature(&self.annotations);
+                let current = std::mem::replace(&mut self.annotations, annotations);
                 (
-                    UndoSnapshot::Annotations(std::mem::replace(
-                        &mut self.annotations,
-                        annotations,
-                    )),
+                    UndoSnapshot::Annotations(current),
                     if effects_changed {
                         HistoryStep::Effects
                     } else {
@@ -779,20 +1006,33 @@ impl ImageDocument {
                     },
                 )
             }
-            UndoSnapshot::Full {
-                base_image,
+            UndoSnapshot::Structural {
+                layers,
+                canvas_size,
+                undo_offset,
                 frozen_ink,
                 annotations,
-            } => (
-                UndoSnapshot::Full {
-                    base_image: std::mem::replace(&mut self.base_image, base_image),
+                refit,
+            } => {
+                let old_size = self.canvas_size;
+                let current = UndoSnapshot::Structural {
+                    layers: std::mem::replace(&mut self.layers, layers),
+                    canvas_size: std::mem::replace(&mut self.canvas_size, canvas_size),
+                    undo_offset,
                     frozen_ink: std::mem::replace(&mut self.frozen_ink, frozen_ink),
                     annotations: std::mem::replace(&mut self.annotations, annotations),
-                },
-                HistoryStep::Stationary,
-            ),
-            // Callers match `Growth` before swapping, so this step is unused.
-            UndoSnapshot::Growth { .. } => (snapshot, HistoryStep::Stationary),
+                    refit,
+                };
+                let step = if refit && (old_size != self.canvas_size || undo_offset != [0, 0]) {
+                    let sign = if undoing { -1 } else { 1 };
+                    HistoryStep::Shifted {
+                        offset: [sign * undo_offset[0], sign * undo_offset[1]],
+                    }
+                } else {
+                    HistoryStep::Stationary
+                };
+                (current, step)
+            }
         }
     }
 
@@ -813,6 +1053,18 @@ impl ImageDocument {
     fn push_annotation_snapshot(&mut self) {
         self.undo_stack
             .push(UndoSnapshot::Annotations(self.annotations.clone()));
+    }
+
+    /// Record the current layer stack and canvas before an edit replaces them.
+    fn push_structural_snapshot(&mut self, undo_offset: [i32; 2], refit: bool) {
+        self.undo_stack.push(UndoSnapshot::Structural {
+            layers: self.layers.clone(),
+            canvas_size: self.canvas_size,
+            undo_offset,
+            frozen_ink: self.frozen_ink.clone(),
+            annotations: self.annotations.clone(),
+            refit,
+        });
     }
 
     /// Split the annotations into the plans a crop runs, without touching the
@@ -1013,6 +1265,129 @@ fn in_dimension_bounds(value: u32) -> bool {
     (MIN_IMAGE_DIM..=MAX_IMAGE_DIM).contains(&value)
 }
 
+/// Union of the bounds of every visible piece of content, in canvas pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ContentBounds {
+    /// Top-left corner.
+    min: [f32; 2],
+    /// Bottom-right corner.
+    max: [f32; 2],
+}
+
+impl ContentBounds {
+    /// Grow the union so it also covers `rect`.
+    fn merge_rect(&mut self, rect: AnnotationRect) {
+        self.min[0] = self.min[0].min(rect.min[0]);
+        self.min[1] = self.min[1].min(rect.min[1]);
+        self.max[0] = self.max[0].max(rect.max[0]);
+        self.max[1] = self.max[1].max(rect.max[1]);
+    }
+}
+
+/// Add `rect` to the union, starting one when it holds nothing yet.
+fn merge_content_rect(bounds: &mut Option<ContentBounds>, rect: AnnotationRect) {
+    match bounds {
+        Some(current) => current.merge_rect(rect),
+        None => {
+            *bounds = Some(ContentBounds {
+                min: rect.min,
+                max: rect.max,
+            });
+        }
+    }
+}
+
+/// Bounds of visible layers, frozen ink, and vector ink, in canvas pixels.
+fn union_content_bounds<I>(
+    layer_rects: I,
+    frozen_ink: Option<&RgbaImage>,
+    annotations: &[Annotation],
+) -> Result<Option<ContentBounds>, DocumentError>
+where
+    I: IntoIterator<Item = AnnotationRect>,
+{
+    let mut bounds: Option<ContentBounds> = None;
+    for rect in layer_rects {
+        merge_content_rect(&mut bounds, rect);
+    }
+    if let Some(frozen) = frozen_ink
+        && let Some(rect) = opaque_bounds(frozen)
+    {
+        merge_content_rect(&mut bounds, rect);
+    }
+    for annotation in annotations {
+        if !annotation.is_ink() {
+            continue;
+        }
+        let measured = annotation_bounds(annotation)
+            .map_err(|err| DocumentError::AnnotationBounds(err.to_string()))?;
+        if let Some(rect) = measured.and_then(annotation_rect) {
+            merge_content_rect(&mut bounds, rect);
+        }
+    }
+    Ok(bounds)
+}
+
+/// Turn a canvas-space content union into a canvas size and its signed offset.
+///
+/// The offset moves the top-left of the content to `[0, 0]`; a content union
+/// that is wider or taller than [`MAX_IMAGE_DIM`] is rejected.
+fn canvas_for_bounds(bounds: Option<ContentBounds>) -> Result<([u32; 2], [i32; 2]), DocumentError> {
+    let Some(bounds) = bounds else {
+        return Err(DocumentError::InvalidLayerGeometry);
+    };
+    let min_x = bounds.min[0].floor();
+    let min_y = bounds.min[1].floor();
+    let max_x = bounds.max[0].ceil();
+    let max_y = bounds.max[1].ceil();
+    let width = (max_x - min_x).round() as u32;
+    let height = (max_y - min_y).round() as u32;
+    if !in_dimension_bounds(width) || !in_dimension_bounds(height) {
+        return Err(DocumentError::CanvasTooLarge { width, height });
+    }
+    Ok(([width, height], [(-min_x) as i32, (-min_y) as i32]))
+}
+
+/// Reject layer geometry the document cannot compose or hit-test.
+fn validate_layer_rect(rect: AnnotationRect) -> Result<(), DocumentError> {
+    if rect.is_empty()
+        || !rect.min[0].is_finite()
+        || !rect.min[1].is_finite()
+        || !rect.max[0].is_finite()
+        || !rect.max[1].is_finite()
+    {
+        return Err(DocumentError::InvalidLayerGeometry);
+    }
+    Ok(())
+}
+
+/// Bounds of the non-transparent pixels of an image, or `None` when it is
+/// completely transparent.
+fn opaque_bounds(image: &RgbaImage) -> Option<AnnotationRect> {
+    let mut min = [u32::MAX; 2];
+    let mut max = [0_u32; 2];
+    let mut any = false;
+    for (x, y, pixel) in image.enumerate_pixels() {
+        if pixel[3] == 0 {
+            continue;
+        }
+        any = true;
+        min[0] = min[0].min(x);
+        min[1] = min[1].min(y);
+        max[0] = max[0].max(x + 1);
+        max[1] = max[1].max(y + 1);
+    }
+    any.then(|| AnnotationRect {
+        min: [min[0] as f32, min[1] as f32],
+        max: [max[0] as f32, max[1] as f32],
+    })
+}
+
+/// Convert a tiny-skia rectangle into a document rectangle.
+fn annotation_rect(rect: tiny_skia::Rect) -> Option<AnnotationRect> {
+    AnnotationRect::from_corners([rect.left(), rect.top()], [rect.right(), rect.bottom()])
+}
+
 /// Where an annotation lies relative to a crop region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CropPlacement {
@@ -1068,16 +1443,26 @@ fn spotlight_covers_crop(rect: AnnotationRect, x: u32, y: u32, width: u32, heigh
     x1 > x0 && y1 > y0
 }
 
-/// Copy an image onto transparent padding at `[left, top]`.
-fn padded_image(image: &RgbaImage, size: [u32; 2], padding: [u32; 2]) -> RgbaImage {
-    let mut grown = RgbaImage::new(size[0], size[1]);
+/// Copy an image onto a canvas of `size`, shifted by the signed `offset`.
+///
+/// Parts of the image that land outside the new canvas are dropped, and the
+/// transparent border stays transparent.
+fn place_on_canvas(image: &RgbaImage, size: [u32; 2], offset: [i32; 2]) -> RgbaImage {
+    let mut placed = RgbaImage::new(size[0], size[1]);
     imageops::replace(
-        &mut grown,
+        &mut placed,
         image,
-        i64::from(padding[0]),
-        i64::from(padding[1]),
+        i64::from(offset[0]),
+        i64::from(offset[1]),
     );
-    grown
+    placed
+}
+
+/// Shift every layer rect by a signed image offset.
+fn shift_layers(layers: &mut [ImageLayer], dx: f32, dy: f32) {
+    for layer in layers {
+        layer.rect.shift([dx, dy]);
+    }
 }
 
 /// Padding on each side and the resulting size for an annotation that leaves

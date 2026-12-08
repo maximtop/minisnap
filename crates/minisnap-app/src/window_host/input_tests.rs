@@ -7,12 +7,17 @@ use super::super::test_helpers::{
     onboarding_window_state, prefs_state, run_window_frame,
 };
 use super::*;
-use crate::editor_state::{ActiveDraft, ArrowDraft, CropDraft, CropDrag, TextDraft, TextPlacement};
+use crate::document_texture::EditorTextures;
+use crate::editor_state::{
+    ActiveDraft, ArrowDraft, CropDraft, CropDrag, TextDraft, TextPlacement, ToolKind,
+};
 use crate::editor_ui::EditorAction;
 use crate::events::ShortcutKind;
 use crate::prefs_state::{ConfigOverwritePrompt, PrefsTab};
 use crate::prefs_ui::{PrefsAction, draw_prefs_ui};
 use crate::test_support::pointer_button;
+use winit::event::ElementState;
+use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 /// An editor whose only arrow crosses the image centre.
 fn editor_with_arrow() -> WindowContent {
@@ -813,7 +818,7 @@ fn test_focus_interrupt_with_queued_pointer_motion_reaches_save() {
         draw_content(
             ctx,
             &mut content,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
             None,
@@ -1334,4 +1339,111 @@ fn test_focus_loss_releases_queued_command_keys() {
         "⌘Q",
         "a press after the focus-loss release must record instead of repeating"
     );
+}
+
+#[test]
+fn test_queue_editor_paste_claims_command_v_outside_text_fields() {
+    let ctx = create_egui_context(ThemeSetting::System).expect("the context starts");
+    let content = WindowContent::Editor(Box::new(editor_state(40, 30)));
+
+    let mut input = egui::RawInput::default();
+    let claimed = queue_editor_paste(
+        &content,
+        &ctx,
+        PasteKey {
+            logical: &Key::Character("v".into()),
+            physical: PhysicalKey::Code(KeyCode::KeyV),
+            state: ElementState::Pressed,
+            repeat: false,
+            modifiers: command_modifiers(),
+        },
+        &mut input,
+    );
+    assert!(claimed, "an editor claims Command-V outside a text field");
+    assert!(matches!(
+        input.events.as_slice(),
+        [egui::Event::Key {
+            key: egui::Key::V,
+            pressed: true,
+            repeat: false,
+            ..
+        }]
+    ));
+
+    let mut input = egui::RawInput::default();
+    assert!(
+        !queue_editor_paste(
+            &content,
+            &ctx,
+            PasteKey {
+                logical: &Key::Character("v".into()),
+                physical: PhysicalKey::Code(KeyCode::KeyV),
+                state: ElementState::Pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            },
+            &mut input,
+        ),
+        "a plain v is not a paste"
+    );
+    assert!(input.events.is_empty());
+
+    let preferences = WindowContent::Preferences(Box::new(prefs_state()));
+    let mut input = egui::RawInput::default();
+    assert!(
+        !queue_editor_paste(
+            &preferences,
+            &ctx,
+            PasteKey {
+                logical: &Key::Character("v".into()),
+                physical: PhysicalKey::Code(KeyCode::KeyV),
+                state: ElementState::Pressed,
+                repeat: false,
+                modifiers: command_modifiers(),
+            },
+            &mut input,
+        ),
+        "a Preferences window does not claim the paste"
+    );
+}
+
+#[test]
+fn test_queue_editor_paste_yields_to_a_focused_text_field() {
+    let ctx = create_egui_context(ThemeSetting::System).expect("the context starts");
+    let mut content = WindowContent::Editor(Box::new(editor_state(200, 150)));
+    let WindowContent::Editor(state) = &mut content else {
+        panic!("the content is an editor");
+    };
+    state.active_tool = ToolKind::Text;
+    state.active_draft = Some(ActiveDraft::Text(TextDraft {
+        placement: TextPlacement::Label {
+            position: [20.0, 20.0],
+            rotation_radians: 0.0,
+        },
+        content: String::new(),
+        editing: None,
+        field_needs_reset: true,
+    }));
+    run_window_frame(&ctx, &mut content, Vec::new());
+    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("minisnap_inline_text")));
+    run_window_frame(&ctx, &mut content, Vec::new());
+    assert!(ctx.wants_keyboard_input());
+
+    let mut input = egui::RawInput::default();
+    assert!(
+        !queue_editor_paste(
+            &content,
+            &ctx,
+            PasteKey {
+                logical: &Key::Character("v".into()),
+                physical: PhysicalKey::Code(KeyCode::KeyV),
+                state: ElementState::Pressed,
+                repeat: false,
+                modifiers: command_modifiers(),
+            },
+            &mut input,
+        ),
+        "a focused text field keeps the paste"
+    );
+    assert!(input.events.is_empty());
 }

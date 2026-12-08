@@ -4,6 +4,7 @@ mod fonts;
 mod footer;
 mod gestures;
 mod input;
+mod layers;
 mod overlay;
 mod paint;
 mod resize;
@@ -24,6 +25,7 @@ use shortcuts::handle_shortcuts;
 use text_edit::{focused_text_field, inline_text_id, take_inline_enter_committed};
 use toolbar::draw_toolbar;
 
+use crate::document_texture::EditorTextures;
 use crate::editor_state::{ActiveDraft, EditorState};
 
 pub(crate) use fonts::configure_egui_fonts;
@@ -38,6 +40,8 @@ pub enum EditorAction {
     Save,
     Upload(UploadDestination),
     RetryUpload,
+    /// Read the clipboard and add a valid image as a new layer.
+    PasteFromClipboard,
     #[cfg(feature = "gdrive")]
     SelectUploadDestination(UploadDestination),
 }
@@ -51,7 +55,7 @@ fn text_field_owned_id() -> egui::Id {
 pub fn draw_editor_ui(
     ctx: &egui::Context,
     state: &mut EditorState,
-    texture_id: egui::TextureId,
+    textures: &EditorTextures,
     scale_factor: f32,
     destination: UploadDestination,
 ) -> EditorAction {
@@ -77,6 +81,9 @@ pub fn draw_editor_ui(
     let bar_bottom = egui::containers::panel::PanelState::load(ctx, egui::Id::new("toolbar"))
         .map_or_else(|| ctx.available_rect().top(), |panel| panel.rect.bottom());
     draw_action_bar(ctx, state, destination, &mut fit_requested, &mut action);
+    if state.layers_panel_open && state.document.layers().len() >= 2 {
+        layers::draw_layers_panel(ctx, state, textures);
+    }
     draw_resize_popover(
         ctx,
         state,
@@ -86,7 +93,7 @@ pub fn draw_editor_ui(
     draw_canvas(
         ctx,
         state,
-        texture_id,
+        textures,
         scale_factor,
         fit_requested,
         now,

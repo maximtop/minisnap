@@ -7,7 +7,8 @@ use crate::icons::Icon;
 use super::input::release_pointer_pos;
 
 /// The tools of the toolbar, each with its icon, key, label, and modifier hints.
-pub(super) const TOOL_BINDINGS: [(ToolKind, Icon, egui::Key, &str, &str); 9] = [
+pub(super) const TOOL_BINDINGS: [(ToolKind, Icon, egui::Key, &str, &str); 10] = [
+    (ToolKind::Select, Icon::Select, egui::Key::V, "Select", ""),
     (ToolKind::Arrow, Icon::Arrow, egui::Key::A, "Arrow", ""),
     (
         ToolKind::Rectangle,
@@ -76,6 +77,9 @@ pub(crate) const SIZE_GROUP_WIDTH: f32 = 210.0;
 /// Width of the Undo and Redo group.
 pub(crate) const HISTORY_GROUP_WIDTH: f32 = 66.0;
 
+/// Width of the `Layers` toggle at the right edge of the toolbar.
+pub(crate) const LAYERS_TOGGLE_WIDTH: f32 = 84.0;
+
 /// Width needed by the whole toolbar on one row; one input to the editor's
 /// minimum window width.
 pub(crate) const TOOLBAR_SINGLE_ROW_WIDTH: f32 = crate::theme::TRAFFIC_LIGHTS_INSET
@@ -83,7 +87,8 @@ pub(crate) const TOOLBAR_SINGLE_ROW_WIDTH: f32 = crate::theme::TRAFFIC_LIGHTS_IN
     + INK_GROUP_WIDTH
     + SIZE_GROUP_WIDTH
     + HISTORY_GROUP_WIDTH
-    + 3.0 * crate::theme::SPACE_SM
+    + LAYERS_TOGGLE_WIDTH
+    + 4.0 * crate::theme::SPACE_SM
     + crate::theme::SPACE_MD;
 
 /// Gap between the tool buttons and between the history buttons.
@@ -104,6 +109,7 @@ const GROUP_SEPARATOR_WIDTH: f32 = 1.0;
 /// Record key of a tool button.
 fn tool_record_key(tool: ToolKind) -> &'static str {
     match tool {
+        ToolKind::Select => "tool_select",
         ToolKind::Arrow => "tool_arrow",
         ToolKind::Rectangle => "tool_rectangle",
         ToolKind::Ellipse => "tool_ellipse",
@@ -291,7 +297,7 @@ pub(super) fn draw_toolbar(ctx: &egui::Context, state: &mut EditorState) -> Rect
                 | ToolKind::Blur
         ) && !spotlight_draft;
         let shows_size = selected_style.and_then(SelectedStyle::size).is_some()
-            || (state.selection.is_none() && tool_has_size);
+            || (state.selected_annotation_index().is_none() && tool_has_size);
         if shows_size {
             let active_has_color = matches!(
                 state.active_tool,
@@ -303,7 +309,8 @@ pub(super) fn draw_toolbar(ctx: &egui::Context, state: &mut EditorState) -> Rect
                     | ToolKind::Callout
             ) && !spotlight_draft;
             let shown_color = selected_style.and_then(SelectedStyle::color).or_else(|| {
-                (state.selection.is_none() && active_has_color).then_some(state.active_color)
+                (state.selected_annotation_index().is_none() && active_has_color)
+                    .then_some(state.active_color)
             });
             if let Some(shown_color) = shown_color {
                 paint_group_separator(ui, "toolbar_separator");
@@ -346,7 +353,8 @@ pub(super) fn draw_toolbar(ctx: &egui::Context, state: &mut EditorState) -> Rect
             });
         }
 
-        crate::widgets::bar_group(ui, HISTORY_GROUP_WIDTH, COMPACT_GAP, true, |ui| {
+        let has_layers = state.document.layers().len() >= 2;
+        crate::widgets::bar_group(ui, HISTORY_GROUP_WIDTH, COMPACT_GAP, !has_layers, |ui| {
             let undo = ui.add_enabled(state.document.can_undo(), |ui: &mut egui::Ui| {
                 crate::widgets::icon_button(ui, Icon::Undo, "Undo · ⌘Z", false)
             });
@@ -362,6 +370,24 @@ pub(super) fn draw_toolbar(ctx: &egui::Context, state: &mut EditorState) -> Rect
                 state.redo();
             }
         });
+
+        if has_layers {
+            crate::widgets::bar_group(ui, LAYERS_TOGGLE_WIDTH, COMPACT_GAP, true, |ui| {
+                let response = crate::widgets::icon_text_button(
+                    ui,
+                    crate::widgets::ButtonKind::Default,
+                    Icon::Layers,
+                    "Layers",
+                    "",
+                    LAYERS_TOGGLE_WIDTH,
+                )
+                .on_hover_text("Layers · L");
+                crate::widget_record::record_widget("layers_toggle", &response);
+                if response.clicked() {
+                    state.layers_panel_open = !state.layers_panel_open;
+                }
+            });
+        }
 
         resize_button
     })
@@ -396,7 +422,7 @@ fn draw_size_group(
             ToolKind::Text => state.font_size,
             ToolKind::Callout => state.callout_font_size,
             ToolKind::Blur => state.blur_strength,
-            ToolKind::Crop | ToolKind::Resize => return,
+            ToolKind::Select | ToolKind::Crop | ToolKind::Resize => return,
         },
     };
     // A resize can scale an arrow's width outside the tool's range. Widen the
@@ -416,7 +442,7 @@ fn draw_size_group(
     let primary_down = ui.ctx().input(|input| input.pointer.primary_down());
     let cancelled = escape
         && (matches!(state.active_draft, Some(ActiveDraft::SizeEdit { .. }))
-            || (state.selection.is_some() && primary_down));
+            || (state.selected_annotation_index().is_some() && primary_down));
     if cancelled {
         state.clear_selection();
         state.gestures.suppress_gesture_until_release();
@@ -463,7 +489,7 @@ fn draw_size_group(
                 ToolKind::Text => state.font_size = value,
                 ToolKind::Callout => state.callout_font_size = value,
                 ToolKind::Blur => state.blur_strength = value,
-                ToolKind::Crop | ToolKind::Resize => {}
+                ToolKind::Select | ToolKind::Crop | ToolKind::Resize => {}
             }
         }
     });

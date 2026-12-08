@@ -8,6 +8,7 @@ use super::super::test_helpers::{
     run_window_frame,
 };
 use super::*;
+use crate::document_texture::EditorTextures;
 use crate::editor_state::COLOR_SWATCHES;
 
 #[derive(Default)]
@@ -231,7 +232,7 @@ fn test_new_editor_fits_a_large_capture_to_its_canvas() {
         let _ = crate::editor_ui::draw_editor_ui(
             ctx,
             &mut state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             1.0,
             UploadDestination::Sftp,
         );
@@ -272,7 +273,7 @@ fn test_new_editor_keeps_a_small_capture_at_full_zoom() {
             let _ = crate::editor_ui::draw_editor_ui(
                 ctx,
                 &mut state,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 scale_factor,
                 UploadDestination::Sftp,
             );

@@ -47,7 +47,7 @@ impl Corner {
     }
 
     /// The corner whose handle a point hits, nearest first.
-    fn hit(rect: AnnotationRect, point: [f32; 2], tolerance: f32) -> Option<Self> {
+    pub(super) fn hit(rect: AnnotationRect, point: [f32; 2], tolerance: f32) -> Option<Self> {
         [
             Self::TopLeft,
             Self::TopRight,
@@ -226,6 +226,15 @@ pub enum Grip {
     CalloutHead,
 }
 
+/// Part of a selected image layer that a drag moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerGrip {
+    /// The whole layer moves with the pointer.
+    Body,
+    /// A corner handle scales the layer proportionally.
+    Corner(Corner),
+}
+
 /// In-progress annotation or crop interaction.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ActiveDraft {
@@ -268,6 +277,21 @@ pub enum ActiveDraft {
         /// Live replacement painted in place of the committed annotation.
         preview: Annotation,
     },
+    /// A selected image layer being moved or proportionally resized.
+    LayerDrag {
+        /// Identity of the layer being edited.
+        id: crate::editor_state::LayerId,
+        /// Committed rectangle the preview started from.
+        original: AnnotationRect,
+        /// Live rectangle painted in place of the committed layer.
+        preview: AnnotationRect,
+        /// Part of the layer that follows the pointer.
+        grip: LayerGrip,
+        /// Image-space point where the drag started.
+        anchor: [f32; 2],
+        /// Whether the pointer has moved past egui's click distance.
+        travelled: bool,
+    },
 }
 
 impl ActiveDraft {
@@ -292,6 +316,7 @@ pub(crate) struct CanvasGestures {
     stale_size_slider: bool,
     shape_press: Option<ShapePress>,
     annotation_press: Option<AnnotationPress>,
+    layer_press: Option<LayerPress>,
     inline_drag: Option<InlinePointerDrag>,
     inline_press: bool,
 }
@@ -329,6 +354,15 @@ pub(crate) struct ShapePress {
 /// The primary press that armed an annotation drag.
 #[derive(Clone, Copy)]
 pub(crate) struct AnnotationPress {
+    /// The press position in screen points.
+    pub(crate) screen: [f32; 2],
+    /// Whether the pointer has moved past the click distance.
+    pub(crate) travelled: bool,
+}
+
+/// The primary press that armed an image layer drag.
+#[derive(Clone, Copy)]
+pub(crate) struct LayerPress {
     /// The press position in screen points.
     pub(crate) screen: [f32; 2],
     /// Whether the pointer has moved past the click distance.
@@ -477,6 +511,36 @@ impl CanvasGestures {
         self.annotation_press = None;
     }
 
+    /// The primary press that armed an image layer drag, if any.
+    pub(crate) fn layer_press(&self) -> Option<LayerPress> {
+        self.layer_press
+    }
+
+    /// Arm an image layer drag at the given screen position.
+    pub(crate) fn set_layer_press(&mut self, screen: [f32; 2]) {
+        self.layer_press = Some(LayerPress {
+            screen,
+            travelled: false,
+        });
+    }
+
+    /// Record the first crossing of the click distance for an armed layer press.
+    pub(crate) fn mark_layer_travelled(&mut self, crossed: bool) -> bool {
+        if let Some(press) = &mut self.layer_press
+            && crossed
+            && !press.travelled
+        {
+            press.travelled = true;
+            return true;
+        }
+        false
+    }
+
+    /// Forget the layer press and its travel state.
+    pub(crate) fn clear_layer_press(&mut self) {
+        self.layer_press = None;
+    }
+
     /// The anchor of a live inline label drag, if any.
     pub(crate) fn inline_drag(&self) -> Option<InlinePointerDrag> {
         self.inline_drag
@@ -512,6 +576,7 @@ impl CanvasGestures {
         self.clear_inline_press();
         self.clear_shape_press();
         self.clear_annotation_press();
+        self.clear_layer_press();
         self.clear_gesture_suppression();
         // The widget still sees the interrupted press on its click target.
         self.mark_size_slider_stale();
@@ -585,7 +650,8 @@ impl EditorState {
                         rect: draft.rect,
                         strength: self.blur_strength,
                     },
-                    ToolKind::Arrow
+                    ToolKind::Select
+                    | ToolKind::Arrow
                     | ToolKind::Highlight
                     | ToolKind::Text
                     | ToolKind::Callout
@@ -639,7 +705,7 @@ impl EditorState {
                         self.pan,
                         old,
                         new,
-                        [edit.offset[0] as i32, edit.offset[1] as i32],
+                        edit.offset,
                         self.view_points_per_pixel(),
                     );
                     self.refresh_resize_after_size_change(old, new);

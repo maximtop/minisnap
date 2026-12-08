@@ -37,6 +37,7 @@ if either side exceeds 16384 pixels. A notification tells you when this happens.
 
 | Tool | Key | Gesture |
 | --- | --- | --- |
+| Select | `V` | Click a layer or mark to select it. Drag a layer to move it, or a corner handle to resize it proportionally. |
 | Arrow | `A` | Drag from the tail to the tip. |
 | Rectangle | `R` | Drag between opposite corners. Hold `⌥` at the start to dim the area outside. |
 | Ellipse | `O` | Drag its bounding box. Hold `Shift` for a circle. |
@@ -64,6 +65,19 @@ Each open editor keeps its own choices. New editors start with Arrow.
 can remain readable. A spotlight dims the area outside its rectangle and has
 no style controls. Both effects apply to the screenshot under the annotations.
 
+**Paste and arrange screenshots.** Press `⌘V` in the editor to add a clipboard
+image as a new layer, centred in the view. With Select (`V`), drag a layer to
+move it or a corner handle to resize it proportionally. The canvas refits to
+the visible layers as they move, and a layer stops at 16 pixels on its shorter
+side. A clipboard without an image changes nothing and shows no notice.
+
+**Layers.** The `Layers` panel opens beside the canvas when a second layer
+arrives and stays hidden while the document has one layer. Click a row to
+select that layer and switch to Select (`V`). The eye button hides or shows a
+layer, `×` deletes it, and `↑` or `↓` moves the selected layer in the stack.
+The last visible layer cannot be hidden or deleted. Press `L` or click
+**Layers** in the toolbar to collapse or reopen the panel.
+
 **Move or edit a mark.** Click an arrow, label, callout, shape, blur, or
 spotlight to select it. Drag its body to move it. Drag an arrow end, a callout
 head, or a corner handle to change its shape. The round handle above a label
@@ -74,9 +88,10 @@ Double-click a label or callout to edit its text. Press `Enter` or click
 outside to keep the change. Clearing the text removes the label. Pasted lines
 join with spaces when you finish editing. Press `Esc` to cancel.
 
-`Backspace` or `Delete` removes the selection unless you are editing text.
-`Esc` clears the selection. Use Undo and Redo for annotations, crops, and
-resizes. One drag is one undo step. `⌘Z` undoes the last edit.
+`Backspace` or `Delete` removes the selected mark or layer unless you are
+editing text. `Esc` clears the selection. Use Undo and Redo for annotations,
+crops, resizes, and layer edits. One drag is one undo step. `⌘Z` undoes the last
+edit.
 
 **Crop, resize, and zoom.** Drag a corner of the crop area to resize it or
 drag inside to move it. Press `Enter` or click **Crop** to apply. Resize keeps
@@ -84,6 +99,10 @@ the aspect ratio locked. Click outside the resize panel to return to the
 previous tool. Drawing a vector annotation beyond the image grows the canvas.
 New pixels are transparent in PNG and white in JPEG. Blur and spotlight stay
 within the image.
+
+Crop keeps the visible layers inside the crop rectangle, flattens them into one
+layer, and drops hidden layers; `⌘Z` restores every layer. Resize scales all
+layers, visible and hidden, with the annotations and the canvas.
 
 Pinch or use `⌘`-scroll to zoom. Scroll or hold Space and drag to pan.
 The bottom bar shows the image dimensions and zoom controls. Use `⌘+`, `⌘-`,

@@ -10,6 +10,7 @@ use minisnap_core::render::EMBEDDED_FONT_BYTES;
 
 use super::super::draw_editor_ui;
 use super::super::test_helpers::{test_state, text_shapes};
+use crate::document_texture::EditorTextures;
 
 fn unique_temp_dir(label: &str) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -47,7 +48,7 @@ fn test_committed_text_annotation_paints_in_the_annotation_family() {
         let _ = draw_editor_ui(
             ctx,
             &mut state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
         );

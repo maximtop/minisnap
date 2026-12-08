@@ -93,12 +93,13 @@ fn test_texture_source_pixels_match_the_effects_without_vector_ink() {
         .apply(EditCommand::AddAnnotation(blur.clone()))
         .expect("the blur is added");
     let source = TextureSource {
-        base: document.base_image.clone(),
+        layers: document.layers.clone(),
+        canvas_size: document.canvas_size,
         frozen_ink: None,
         effects: vec![blur.clone()],
     };
     let pixels = source.into_pixels();
-    let expected = compose_document_pixels(&document.base_image, None, &[blur]);
+    let expected = compose_document_pixels(&base, None, &[blur]);
     assert_eq!(pixels, expected, "the texture source applies only effects");
 }
 
@@ -124,7 +125,8 @@ fn test_texture_source_includes_the_frozen_ink_layer() {
         .expect("the crop freezes the crossing arrow");
 
     let source = TextureSource {
-        base: document.base_image.clone(),
+        layers: document.layers.clone(),
+        canvas_size: document.canvas_size,
         frozen_ink: document.frozen_ink.clone(),
         effects: Vec::new(),
     };
@@ -137,8 +139,10 @@ fn test_texture_source_includes_the_frozen_ink_layer() {
 
 #[test]
 fn test_texture_source_pixels_downscale_to_the_preview_size() {
+    let document = ImageDocument::new(RgbaImage::from_pixel(2049, 1, Rgba([255, 0, 0, 255])));
     let source = TextureSource {
-        base: RgbaImage::from_pixel(2049, 1, Rgba([255, 0, 0, 255])),
+        layers: document.layers.clone(),
+        canvas_size: document.canvas_size,
         frozen_ink: None,
         effects: Vec::new(),
     };

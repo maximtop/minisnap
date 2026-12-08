@@ -26,6 +26,8 @@ pub const COLOR_SWATCHES: [(&str, [u8; 4]); 6] = [
 /// Annotation tool selected in the toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolKind {
+    /// Select, move, and proportionally resize image layers.
+    Select,
     #[default]
     Arrow,
     Rectangle,

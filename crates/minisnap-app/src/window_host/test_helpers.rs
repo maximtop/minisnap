@@ -34,7 +34,7 @@ pub(super) fn run_window_frame(
         draw_content(
             ctx,
             content,
-            egui::TextureId::Managed(0),
+            &crate::document_texture::EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
             None,

@@ -50,6 +50,7 @@ impl EditorState {
         if step != HistoryStep::Annotations {
             self.texture_revision += 1;
         }
+        self.sync_layers_panel_open();
         true
     }
 
@@ -70,6 +71,10 @@ impl EditorState {
         }
         if let Some(ActiveDraft::Crop { draft, .. }) = self.active_draft {
             self.active_draft = Some(ActiveDraft::Crop { draft, drag: None });
+            return;
+        }
+        if matches!(self.active_draft, Some(ActiveDraft::LayerDrag { .. })) {
+            self.active_draft = None;
         }
     }
 

@@ -4,7 +4,7 @@ use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
 use image::{ExtendedColorType, ImageEncoder, RgbaImage};
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::document::{Annotation, AnnotationRect, ImageDocument};
+use crate::document::{Annotation, AnnotationRect, ImageDocument, ImageLayer};
 
 /// Opacity applied to every highlight annotation, in the preview and on export
 /// (~40%).
@@ -1122,19 +1122,68 @@ pub enum RenderError {
     Encode(String),
 }
 
-/// Draw every annotation onto the pixels the document shows.
+/// Compose every visible image layer onto transparent pixels of `canvas_size`.
 ///
-/// The screenshot base goes through the pixel effects first, then the ink a
-/// crop froze, and only then the live vector annotations, so ink stays sharp
-/// above a blur and a spotlight dim whatever the drawing order.
-pub fn flatten_document(doc: &ImageDocument) -> Result<RgbaImage, RenderError> {
-    let has_effects = doc.annotations.iter().any(Annotation::is_pixel_effect);
-    if !has_effects && doc.frozen_ink.is_none() {
-        return bake_annotations(&doc.base_image, &doc.annotations);
+/// A single visible layer that fills the canvas at its native pixel size is
+/// copied directly, so single-screenshot rendering keeps its today's speed and
+/// exact pixels. Otherwise each scaled layer is resampled with `Lanczos3` and
+/// blended bottom to top.
+pub fn compose_layers(layers: &[ImageLayer], canvas_size: [u32; 2]) -> RgbaImage {
+    let visible: Vec<&ImageLayer> = layers.iter().filter(|layer| layer.visible).collect();
+
+    if let [layer] = visible.as_slice()
+        && layer_fills_canvas(layer, canvas_size)
+    {
+        return (*layer.pixels).clone();
     }
 
-    let composed =
-        compose_document_pixels(&doc.base_image, doc.frozen_ink.as_ref(), &doc.annotations);
+    let mut canvas = RgbaImage::new(canvas_size[0], canvas_size[1]);
+    for layer in visible {
+        compose_layer(&mut canvas, layer);
+    }
+    canvas
+}
+
+/// Whether a layer sits at the origin and fills the canvas at its own size.
+fn layer_fills_canvas(layer: &ImageLayer, canvas_size: [u32; 2]) -> bool {
+    layer.rect.min == [0.0, 0.0]
+        && layer.pixels.width() == canvas_size[0]
+        && layer.pixels.height() == canvas_size[1]
+        && layer.rect.width() == canvas_size[0] as f32
+        && layer.rect.height() == canvas_size[1] as f32
+}
+
+/// Draw one layer into a composed canvas, resampling when it is scaled.
+fn compose_layer(canvas: &mut RgbaImage, layer: &ImageLayer) {
+    let target_width = layer.rect.width().round().max(0.0) as u32;
+    let target_height = layer.rect.height().round().max(0.0) as u32;
+    if target_width == 0 || target_height == 0 {
+        return;
+    }
+    let x = layer.rect.min[0].round() as i64;
+    let y = layer.rect.min[1].round() as i64;
+    if layer.pixels.width() == target_width && layer.pixels.height() == target_height {
+        crate::effects::composite_over_at(canvas, &layer.pixels, x, y);
+    } else {
+        let scaled = crate::document::resample_image(&layer.pixels, target_width, target_height);
+        crate::effects::composite_over_at(canvas, &scaled, x, y);
+    }
+}
+
+/// Draw every annotation onto the pixels the document shows.
+///
+/// The visible layers compose first, the screenshot then goes through the pixel
+/// effects, then the ink a crop froze, and only then the live vector
+/// annotations, so ink stays sharp above a blur and a spotlight dim whatever
+/// the drawing order.
+pub fn flatten_document(doc: &ImageDocument) -> Result<RgbaImage, RenderError> {
+    let composed = compose_layers(&doc.layers, doc.canvas_size);
+    let has_effects = doc.annotations.iter().any(Annotation::is_pixel_effect);
+    if !has_effects && doc.frozen_ink.is_none() {
+        return bake_annotations(&composed, &doc.annotations);
+    }
+
+    let composed = compose_document_pixels(&composed, doc.frozen_ink.as_ref(), &doc.annotations);
     if !doc.annotations.iter().any(Annotation::is_ink) {
         return Ok(composed);
     }

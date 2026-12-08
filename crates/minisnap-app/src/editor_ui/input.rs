@@ -3,8 +3,8 @@ use minisnap_core::document::{Annotation, AnnotationRect};
 
 use crate::editor_state::{
     ActiveDraft, ArrowDraft, BoxDraft, CalloutDraft, Corner, DrawModifiers, EditorState, Grip,
-    HighlightDraft, ShapePress, TextDraft, TextPlacement, ToolKind, ViewportTransform, snap_to_45,
-    square_target,
+    HighlightDraft, LayerGrip, SelectTarget, SelectedItem, ShapePress, TextDraft, TextPlacement,
+    ToolKind, ViewportTransform, snap_to_45, square_target,
 };
 
 use super::canvas::{image_rect_of, selection_tolerance};
@@ -86,15 +86,18 @@ pub(super) fn handle_pointer(
     if escape {
         state.gestures.clear_shape_press();
         state.gestures.clear_annotation_press();
+        state.gestures.clear_layer_press();
     }
 
     let annotation_drag = matches!(state.active_draft, Some(ActiveDraft::AnnotationDrag { .. }));
+    let layer_drag = matches!(state.active_draft, Some(ActiveDraft::LayerDrag { .. }));
     let shape_draft = state
         .active_draft
         .as_ref()
         .is_some_and(ActiveDraft::is_shape_draft);
     let shape_press_before = state.gestures.shape_press();
     let release = if annotation_drag
+        || layer_drag
         || shape_draft
         || (!escape && !space_held && shape_press_before.is_some())
     {
@@ -107,6 +110,8 @@ pub(super) fn handle_pointer(
         if annotation_drag {
             finished =
                 finish_annotation_release(ctx, state, transform, release, escape, modifiers.shift);
+        } else if layer_drag {
+            finished = finish_layer_release(ctx, state, transform, release, escape);
         } else if shape_draft {
             finish_shape_release(state, transform, release, escape, modifiers.shift);
             finished = true;
@@ -154,6 +159,16 @@ pub(super) fn handle_pointer(
 
     if state.active_tool == ToolKind::Crop {
         handle_crop_pointer(ui, response, state, transform);
+        return;
+    }
+
+    if state.active_tool == ToolKind::Select
+        && ctx.input(|input| input.pointer.primary_pressed())
+        && let Some(pointer) = press_pointer_pos(ctx)
+        && response.rect.contains(pointer)
+        && response.hovered()
+    {
+        handle_select_press(ctx, state, transform, pointer, escape);
         return;
     }
 
@@ -264,7 +279,7 @@ pub(super) fn handle_pointer(
                 state.gestures.clear_shape_press();
                 return;
             }
-            ToolKind::Crop | ToolKind::Resize => {}
+            ToolKind::Select | ToolKind::Crop | ToolKind::Resize => {}
         }
     }
 
@@ -332,10 +347,39 @@ pub(super) fn handle_pointer(
         }
     }
 
+    if matches!(state.active_draft, Some(ActiveDraft::LayerDrag { .. }))
+        && ctx.input(|input| input.pointer.primary_down())
+        && let Some(pointer) = ctx.input(|input| input.pointer.latest_pos())
+    {
+        let crossed = ctx.input(|input| input.pointer.is_decidedly_dragging());
+        if crossed {
+            state.mark_layer_drag_travelled();
+            state.gestures.mark_layer_travelled(true);
+        }
+        if crossed
+            || state
+                .gestures
+                .layer_press()
+                .is_some_and(|press| press.travelled)
+        {
+            let image_point = transform.screen_to_image([pointer.x, pointer.y]);
+            state.update_layer_drag(image_point);
+        }
+    }
+
     let Some(pointer) = response.interact_pointer_pos() else {
         update_selection_cursor(ui, response, state, transform);
         return;
     };
+
+    if response.dragged_by(egui::PointerButton::Primary)
+        && matches!(state.active_draft, Some(ActiveDraft::LayerDrag { .. }))
+    {
+        let image_point = transform.screen_to_image([pointer.x, pointer.y]);
+        state.update_layer_drag(image_point);
+        update_selection_cursor(ui, response, state, transform);
+        return;
+    }
 
     if response.dragged_by(egui::PointerButton::Primary)
         && matches!(state.active_draft, Some(ActiveDraft::AnnotationDrag { .. }))
@@ -386,7 +430,7 @@ fn start_shape_draft(state: &mut EditorState, press: ShapePress) {
                 command: press.modifiers.command,
             }));
         }
-        ToolKind::Text | ToolKind::Crop | ToolKind::Resize => {}
+        ToolKind::Select | ToolKind::Text | ToolKind::Crop | ToolKind::Resize => {}
     }
 }
 
@@ -451,15 +495,25 @@ fn update_selection_cursor(
     state: &EditorState,
     transform: &ViewportTransform,
 ) {
-    let dragging = matches!(state.active_draft, Some(ActiveDraft::AnnotationDrag { .. }));
+    let dragging = matches!(
+        state.active_draft,
+        Some(ActiveDraft::AnnotationDrag { .. } | ActiveDraft::LayerDrag { .. })
+    );
     if !dragging && !response.hovered() {
         return;
     }
     let Some(pointer) = ui.ctx().input(|input| input.pointer.latest_pos()) else {
         return;
     };
-    // A live drag knows its own grip; the committed annotation may be far
-    // behind the pointer, so a hit test would lose the cursor.
+    // A live drag knows its own grip; the committed item may be far behind the
+    // pointer, so a hit test would lose the cursor.
+    if let Some(ActiveDraft::LayerDrag { grip, .. }) = &state.active_draft {
+        ui.ctx().set_cursor_icon(match grip {
+            LayerGrip::Body => egui::CursorIcon::Move,
+            LayerGrip::Corner(corner) => corner_cursor(*corner),
+        });
+        return;
+    }
     if let Some(ActiveDraft::AnnotationDrag { grip, .. }) = &state.active_draft {
         ui.ctx().set_cursor_icon(match grip {
             Grip::Body => egui::CursorIcon::Move,
@@ -468,6 +522,26 @@ fn update_selection_cursor(
             }
             Grip::Corner(corner) => corner_cursor(*corner),
         });
+        return;
+    }
+    if state.active_tool == ToolKind::Select {
+        if !image_rect_of(transform).contains(pointer) {
+            return;
+        }
+        let image_point = transform.screen_to_image([pointer.x, pointer.y]);
+        let Some(target) = state.select_for_select_tool(
+            image_point,
+            selection_tolerance(transform),
+            transform.points_per_pixel(),
+        ) else {
+            return;
+        };
+        let icon = match target {
+            SelectTarget::Annotation(_, grip) => selection_grip_cursor(grip, response),
+            SelectTarget::Layer(_, LayerGrip::Body) => egui::CursorIcon::Move,
+            SelectTarget::Layer(_, LayerGrip::Corner(corner)) => corner_cursor(corner),
+        };
+        ui.ctx().set_cursor_icon(icon);
         return;
     }
     if inline_label_hit(ui, state, transform, pointer).is_some() {
@@ -488,7 +562,13 @@ fn update_selection_cursor(
         return;
     };
 
-    let icon = match grip {
+    ui.ctx()
+        .set_cursor_icon(selection_grip_cursor(grip, response));
+}
+
+/// Cursor that matches an annotation grip.
+fn selection_grip_cursor(grip: Grip, response: &egui::Response) -> egui::CursorIcon {
+    match grip {
         Grip::Body => egui::CursorIcon::Move,
         Grip::ArrowStart | Grip::ArrowEnd | Grip::TextRotate | Grip::CalloutHead => {
             if response.is_pointer_button_down_on() {
@@ -498,8 +578,88 @@ fn update_selection_cursor(
             }
         }
         Grip::Corner(corner) => corner_cursor(corner),
-    };
-    ui.ctx().set_cursor_icon(icon);
+    }
+}
+
+/// Start an annotation or layer drag when the `Select` tool is pressed.
+fn handle_select_press(
+    ctx: &egui::Context,
+    state: &mut EditorState,
+    transform: &ViewportTransform,
+    pointer: Pos2,
+    escape: bool,
+) {
+    let image_point = transform.screen_to_image([pointer.x, pointer.y]);
+    if matches!(state.active_draft, Some(ActiveDraft::Text(_))) {
+        state.commit_text();
+    }
+
+    let tolerance = selection_tolerance(transform);
+    match state.select_for_select_tool(image_point, tolerance, transform.points_per_pixel()) {
+        Some(SelectTarget::Annotation(index, grip)) => {
+            state.selection = Some(SelectedItem::Annotation(index));
+            state.begin_annotation_drag(grip, image_point);
+            state.gestures.set_annotation_press([pointer.x, pointer.y]);
+            state.gestures.clear_layer_press();
+            state.gestures.clear_shape_press();
+            state.cancel_layer_edit();
+            if let Some((release, modifiers)) = release_after_press(ctx) {
+                finish_annotation_release(ctx, state, transform, release, escape, modifiers.shift);
+            }
+        }
+        Some(SelectTarget::Layer(id, grip)) => {
+            state.selection = Some(SelectedItem::Layer(id));
+            state.begin_layer_drag(id, grip, image_point);
+            state.gestures.set_layer_press([pointer.x, pointer.y]);
+            state.gestures.clear_annotation_press();
+            state.gestures.clear_shape_press();
+            if ctx.input(|input| !input.pointer.primary_down()) {
+                state.cancel_layer_edit();
+            }
+        }
+        None => {
+            state.clear_selection();
+            state.cancel_layer_edit();
+            state.gestures.clear_layer_press();
+            state.gestures.clear_annotation_press();
+            state.gestures.clear_shape_press();
+        }
+    }
+}
+
+/// Commit or cancel a layer drag on a primary release event.
+fn finish_layer_release(
+    ctx: &egui::Context,
+    state: &mut EditorState,
+    transform: &ViewportTransform,
+    pointer: Pos2,
+    escape: bool,
+) -> bool {
+    if !matches!(state.active_draft, Some(ActiveDraft::LayerDrag { .. })) {
+        return false;
+    }
+
+    if escape {
+        state.gestures.clear_layer_press();
+        state.cancel_layer_edit();
+        state.gestures.suppress_gesture_until_release();
+        return true;
+    }
+
+    let travelled = state.gestures.layer_press().is_some_and(|press| {
+        press.travelled || travelled_past_click_distance(ctx, Pos2::from(press.screen), pointer)
+    });
+    if ctx.input(|input| input.pointer.is_decidedly_dragging()) || travelled {
+        let image_point = transform.screen_to_image([pointer.x, pointer.y]);
+        state.update_layer_drag(image_point);
+        if let Err(err) = state.finish_layer_drag() {
+            state.set_status(err.to_string(), true);
+        }
+    } else {
+        state.cancel_layer_edit();
+    }
+    state.gestures.clear_layer_press();
+    true
 }
 
 /// Cursor that matches the diagonal a corner handle resizes along.

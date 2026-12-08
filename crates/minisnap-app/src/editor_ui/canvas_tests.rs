@@ -4,6 +4,7 @@ use egui::{Color32, Pos2, Rect, Shape, Vec2};
 use minisnap_core::config::UploadDestination;
 use minisnap_core::document::{Annotation, EditCommand};
 
+use crate::document_texture::EditorTextures;
 use crate::editor_state::ViewportTransform;
 
 use super::super::draw_editor_ui;
@@ -32,7 +33,7 @@ fn test_annotations_are_clipped_to_the_image_rectangle() {
         let _ = draw_editor_ui(
             ctx,
             &mut state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
         );
@@ -165,7 +166,7 @@ fn test_grown_text_preview_is_not_clipped_at_the_right_edge() {
         let _ = draw_editor_ui(
             ctx,
             &mut state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             1.0,
             UploadDestination::Sftp,
         );
