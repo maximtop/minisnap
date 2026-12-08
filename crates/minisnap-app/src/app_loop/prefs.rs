@@ -11,6 +11,7 @@ use crate::macos;
 use crate::prefs_state::{PrefsReloadOutcome, PrefsSaveOutcome, PrefsState};
 use crate::prefs_ui::PrefsAction;
 use crate::runtime;
+use crate::update_state::CheckOrigin;
 
 use super::{AppState, empty_hotkey_bindings};
 
@@ -92,6 +93,7 @@ impl AppState {
             effective,
         );
         state.running_version = self.running_version_label();
+        state.update_row = self.update.row();
 
         match self.window_host.open_preferences(event_loop, state) {
             Ok(_) => {
@@ -297,7 +299,7 @@ impl AppState {
                 .as_ref()
                 .is_some_and(|build| build.updates_enabled)
             {
-                self.start_update_check(false);
+                self.start_update_check(CheckOrigin::Automatic);
             }
         }
     }
@@ -312,6 +314,8 @@ impl AppState {
             #[cfg(feature = "gdrive")]
             PrefsAction::DisconnectGDrive => self.disconnect_gdrive(),
             PrefsAction::Close => self.close_window(window_id),
+            PrefsAction::CheckForUpdates => self.start_update_check(CheckOrigin::Preferences),
+            PrefsAction::InstallAndRelaunch => self.request_install(CheckOrigin::Preferences),
             PrefsAction::ConfirmOverwrite => self.confirm_overwrite_preferences(),
             PrefsAction::ReloadConfig => self.reload_preferences(),
             PrefsAction::CancelOverwrite => self.cancel_overwrite_preferences(),

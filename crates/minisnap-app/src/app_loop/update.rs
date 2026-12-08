@@ -3,9 +3,11 @@ use minisnap_core::update::feed::GitHubReleaseFeed;
 use minisnap_core::update::install::{PreparedUpdate, SystemInstaller};
 use winit::event_loop::ActiveEventLoop;
 
+use crate::macos;
 use crate::runtime;
 use crate::update_state::{
-    self, ActiveCheck, CheckAction, CheckPhase, HelperOutcome, InstallDecision, install_decision,
+    self, ActiveCheck, CheckAction, CheckOrigin, CheckOutcome, CheckPhase, HelperOutcome,
+    InstallDecision, install_decision,
 };
 
 use super::AppState;
@@ -21,39 +23,45 @@ impl AppState {
     }
 
     /// Start an update check, coalescing requests that are already in flight.
-    pub(super) fn start_update_check(&mut self, manual: bool) {
+    pub(super) fn start_update_check(&mut self, origin: CheckOrigin) {
         let action = update_state::check_action(
             self.is_handing_off(),
             self.update.build.as_ref(),
             self.update.init_error.as_deref(),
             self.update.pending.is_some(),
             self.update.active,
-            manual,
+            origin,
         );
 
         match action {
             CheckAction::Ignore => {}
-            CheckAction::ReportFailedDiscovery { error } => self.notifier.send(
-                runtime::NOTIFICATION_TITLE,
-                &update_state::check_failed_message(&error),
-            ),
-            CheckAction::ReportUnavailable => {
-                update_state::report_unavailable(self.notifier.as_ref());
+            CheckAction::ReportFailedDiscovery { error } => {
+                if origin == CheckOrigin::Tray {
+                    self.notifier.send(
+                        runtime::NOTIFICATION_TITLE,
+                        &update_state::check_failed_message(&error),
+                    );
+                }
             }
-            CheckAction::ReportPending => self.notifier.send(
-                runtime::NOTIFICATION_TITLE,
-                update_state::UPDATE_READY_MESSAGE,
-            ),
+            CheckAction::ReportUnavailable => {
+                if origin == CheckOrigin::Tray {
+                    update_state::report_unavailable(self.notifier.as_ref());
+                }
+            }
             CheckAction::JoinManual { phase } => {
-                self.update.mark_manual();
-                if let CheckPhase::Preparing { version } = phase {
+                self.update.mark_manual(origin);
+                if origin == CheckOrigin::Tray
+                    && let CheckPhase::Preparing { version } = phase
+                {
                     self.notifier.send(
                         runtime::NOTIFICATION_TITLE,
                         &update_state::downloading_message(&version),
                     );
                 }
             }
-            CheckAction::WaitForDiscovery => self.update.manual_after_init = true,
+            CheckAction::WaitForDiscovery => {
+                self.update.manual_after_init = self.update.manual_after_init.max(Some(origin));
+            }
             CheckAction::Start => {
                 let Some(current) = self.update.build.as_ref().map(|build| build.version) else {
                     return;
@@ -61,9 +69,10 @@ impl AppState {
                 let id = self.update.next_request_id();
                 let channel = self.update.channel.unwrap_or_default();
                 let url = self.config.update_feed_url.clone();
+                self.update.last_check = None;
                 self.update.active = Some(ActiveCheck {
                     id,
-                    manual,
+                    origin,
                     phase: CheckPhase::Checking,
                 });
                 runtime::spawn_update_check(
@@ -76,6 +85,61 @@ impl AppState {
                 );
             }
         }
+    }
+
+    /// Handle the tray item: install a waiting update, or check for one.
+    pub(super) fn handle_update_menu(&mut self) {
+        if self.update.pending.is_some() {
+            self.request_install(CheckOrigin::Tray);
+        } else {
+            self.start_update_check(CheckOrigin::Tray);
+        }
+    }
+
+    /// Install a verified update, asking first when closing loses something.
+    pub(super) fn request_install(&mut self, origin: CheckOrigin) {
+        if self.is_handing_off() {
+            tracing::debug!(
+                ?origin,
+                "the install request is ignored while the app hands off"
+            );
+            return;
+        }
+        let (Some(_), Some(version)) = (self.update.pending.as_ref(), self.update.pending_version)
+        else {
+            tracing::debug!(?origin, "no verified update is ready to install");
+            return;
+        };
+
+        let context = self.window_host.update_window_summary();
+        let Some(dialog) =
+            update_state::install_dialog(&version.short_version(), &context, &self.busy)
+        else {
+            self.begin_install_now();
+            return;
+        };
+
+        macos::activate_app();
+        if macos::confirm_install_update(&dialog.title, &dialog.body, dialog.offer_install) {
+            self.begin_install_now();
+        } else {
+            tracing::debug!(?origin, "the install was postponed");
+        }
+    }
+
+    /// Close every window without a prompt and hand off once the work settles.
+    ///
+    /// The Server Host Key prompt stays open so an upload that waits on it is
+    /// not cancelled.
+    fn begin_install_now(&mut self) {
+        self.update.installing = true;
+        for window_id in self.window_host.window_ids() {
+            if self.window_host.is_host_key_prompt(window_id) {
+                continue;
+            }
+            self.close_window_now(window_id);
+        }
+        self.maybe_install_update();
     }
 
     /// Apply the startup discovery result.
@@ -117,16 +181,16 @@ impl AppState {
                     );
                 }
 
-                if self.update.manual_after_init {
-                    self.update.manual_after_init = false;
-                    self.start_update_check(true);
+                if let Some(origin) = self.update.manual_after_init.take() {
+                    self.start_update_check(origin);
                 }
             }
             Err(err) => {
                 tracing::warn!(error = %err, "the running build could not be identified; updates are disabled");
                 self.update.init_error = Some(err.clone());
-                if self.update.manual_after_init {
-                    self.update.manual_after_init = false;
+                if let Some(origin) = self.update.manual_after_init.take()
+                    && origin == CheckOrigin::Tray
+                {
                     self.notifier.send(
                         runtime::NOTIFICATION_TITLE,
                         &update_state::check_failed_message(&err),
@@ -146,8 +210,12 @@ impl AppState {
             tracing::debug!(id, "a stale update check result was ignored");
             return;
         }
-        let manual = self.update.active.is_some_and(|active| active.manual);
-        update_state::report_check_result(manual, &result, self.notifier.as_ref());
+        let origin = self
+            .update
+            .active
+            .map(|active| active.origin)
+            .unwrap_or(CheckOrigin::Automatic);
+        update_state::report_check_result(origin, &result, self.notifier.as_ref());
 
         match result {
             Ok(Some(release)) => {
@@ -160,12 +228,15 @@ impl AppState {
                 else {
                     tracing::warn!("a release was found but the running app bundle is unknown");
                     self.update.active = None;
+                    self.update.last_check = Some(CheckOutcome::Failed(
+                        "the app bundle is unknown".to_string(),
+                    ));
                     return;
                 };
 
                 self.update.active = Some(ActiveCheck {
                     id,
-                    manual,
+                    origin,
                     phase: CheckPhase::Preparing { version },
                 });
                 runtime::spawn_update_prepare(
@@ -177,13 +248,24 @@ impl AppState {
                     self.proxy.clone(),
                 );
             }
-            Ok(None) | Err(_) => self.update.active = None,
+            Ok(None) => {
+                self.update.active = None;
+                self.update.last_check = Some(CheckOutcome::UpToDate);
+            }
+            Err(err) => {
+                self.update.active = None;
+                self.update.last_check = Some(CheckOutcome::Failed(err));
+            }
         }
     }
 
-    /// Store a verified candidate and install it when the app is idle.
+    /// Store a verified candidate and act on who asked for it.
     pub(super) fn handle_update_ready(&mut self, id: u64, result: Result<PreparedUpdate, String>) {
-        let manual = self.update.active.is_some_and(|active| active.manual);
+        let origin = self
+            .update
+            .active
+            .map(|active| active.origin)
+            .unwrap_or(CheckOrigin::Automatic);
         let pending_version = self.update.active.and_then(|active| match active.phase {
             CheckPhase::Preparing { version } => Some(version),
             CheckPhase::Checking => None,
@@ -197,23 +279,17 @@ impl AppState {
             Ok(update) => {
                 self.update.pending = Some(update);
                 self.update.pending_version = pending_version;
-                if manual
-                    && install_decision(
-                        true,
-                        self.window_host.update_window_count(),
-                        self.busy.in_flight(),
-                    ) == InstallDecision::Wait
-                {
-                    self.notifier.send(
-                        runtime::NOTIFICATION_TITLE,
-                        update_state::UPDATE_READY_MESSAGE,
-                    );
+                match origin {
+                    CheckOrigin::Tray => self.request_install(CheckOrigin::Tray),
+                    CheckOrigin::Preferences | CheckOrigin::Automatic => {
+                        self.maybe_install_update()
+                    }
                 }
-                self.maybe_install_update();
             }
             Err(err) => {
                 tracing::warn!(error = %err, "the update could not be prepared");
-                if manual {
+                self.update.last_check = Some(CheckOutcome::Failed(err.clone()));
+                if origin == CheckOrigin::Tray {
                     self.notifier.send(
                         runtime::NOTIFICATION_TITLE,
                         &format!("The update could not be prepared: {err}"),
@@ -257,6 +333,16 @@ impl AppState {
         }
         self.update.helper_starting = true;
         runtime::spawn_update_helper(SystemInstaller::new(), update, old, self.proxy.clone());
+    }
+
+    /// Push the tray label and the Preferences row from the current state.
+    pub(super) fn sync_update_ui(&mut self) {
+        let ready = self.update.pending.is_some();
+        if let Some(tray) = self._tray.as_mut() {
+            tray.set_update_ready(ready);
+        }
+        let row = self.update.row();
+        self.window_host.set_update_row(row);
     }
 
     /// Apply the helper start result: quit on success, keep running on failure.

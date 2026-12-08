@@ -25,10 +25,12 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 async-trait = "0.1"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = [
+    "NSAlert",
     "NSApplication",
     "NSButton",
     "NSControl",
     "NSEvent",
+    "NSImage",
     "NSResponder",
     "NSRunningApplication",
     "NSScreen",

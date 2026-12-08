@@ -7,11 +7,12 @@ use minisnap_core::recording::ScreenRect;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent,
-    NSRunningApplication, NSScreen, NSStatusWindowLevel, NSView, NSWindow, NSWindowButton,
-    NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationActivationOptions,
+    NSApplicationActivationPolicy, NSEvent, NSRunningApplication, NSScreen, NSStatusWindowLevel,
+    NSView, NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowSharingType,
+    NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSArray, NSBundle, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CAAutoresizingMask, CAMetalLayer};
 use tray_icon::menu::accelerator::{Accelerator, Modifiers};
 use tray_icon::menu::{IsMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
@@ -21,6 +22,7 @@ use winit::window::Window;
 
 use crate::events::{MenuAction, ShortcutKind};
 use crate::hotkeys::parse_hotkey;
+use crate::update_state::update_menu_label;
 use crate::{theme, traffic_lights};
 
 /// Deep link that opens the Screen Recording pane of System Settings.
@@ -42,6 +44,42 @@ const TRAY_TOOLTIP: &str = "Minisnap";
 /// `OnceCell`, so this first call wins and every later install is ignored.
 fn discard_tray_events() {
     TrayIconEvent::set_event_handler(Some(|_| {}));
+}
+
+/// Ask whether to install a verified update and relaunch minisnap now.
+///
+/// rfd shows an unparented message dialog as a system user notification with
+/// the generic caution icon, so this alert is a plain `NSAlert` that carries
+/// the running bundle's icon. `offer_install` is false while a recording runs;
+/// the alert then explains that the update installs once minisnap is idle and
+/// offers only **Later**.
+pub fn confirm_install_update(title: &str, body: &str, offer_install: bool) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        tracing::error!("the install alert was not opened on the main thread");
+        return false;
+    };
+
+    let alert = NSAlert::new(mtm);
+    alert.setAlertStyle(NSAlertStyle::Informational);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(body));
+    let later = if offer_install {
+        alert.addButtonWithTitle(&NSString::from_str("Install Now"));
+        alert.addButtonWithTitle(&NSString::from_str("Later"))
+    } else {
+        alert.addButtonWithTitle(&NSString::from_str("Later"))
+    };
+    later.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+
+    let bundle_path = NSBundle::mainBundle().bundlePath();
+    let icon = NSWorkspace::sharedWorkspace().iconForFile(&bundle_path);
+    // SAFETY: `iconForFile` returns a retained, non-null NSImage, so `setIcon`
+    // always receives `Some`. It retains the image for the alert's lifetime,
+    // and the alert runs modally on the main thread.
+    unsafe { alert.setIcon(Some(&icon)) };
+
+    let response = alert.runModal();
+    offer_install && response == NSAlertFirstButtonReturn
 }
 
 /// Return the activation policy a visibility needs, or `None` when the app
@@ -611,13 +649,27 @@ pub struct TrayController {
     record_fullscreen_item: MenuItem,
     stop_recording_item: MenuItem,
     open_last_image_item: MenuItem,
+    check_for_updates_item: MenuItem,
     recording: bool,
+    update_ready: bool,
 }
 
 impl TrayController {
     /// Reflect whether there is an editor document to reopen.
     pub fn set_open_last_image_enabled(&self, enabled: bool) {
         self.open_last_image_item.set_enabled(enabled);
+    }
+
+    /// Retitle the update item while a verified update waits.
+    ///
+    /// Calling this with the current state changes nothing.
+    pub fn set_update_ready(&mut self, ready: bool) {
+        if self.update_ready == ready {
+            return;
+        }
+        self.update_ready = ready;
+        self.check_for_updates_item
+            .set_text(update_menu_label(ready));
     }
 
     /// Reflect the configured shortcuts in the menu bar.
@@ -770,7 +822,7 @@ pub fn create_tray_icon(hotkeys: &HotkeyConfig, ids: &MenuIds) -> Result<TrayCon
     let preferences = MenuItem::with_id(ids.preferences.clone(), "Preferences...", true, None);
     let check_for_updates = MenuItem::with_id(
         ids.check_for_updates.clone(),
-        "Check for Updates",
+        update_menu_label(false),
         true,
         None,
     );
@@ -819,7 +871,9 @@ pub fn create_tray_icon(hotkeys: &HotkeyConfig, ids: &MenuIds) -> Result<TrayCon
         record_fullscreen_item: record_fullscreen,
         stop_recording_item: stop_recording,
         open_last_image_item: open_last_image,
+        check_for_updates_item: check_for_updates,
         recording: false,
+        update_ready: false,
     })
 }
 

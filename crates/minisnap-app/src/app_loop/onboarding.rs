@@ -129,17 +129,10 @@ impl AppState {
 
     /// Start the detached helper that reopens minisnap after this process exits.
     fn start_relaunch(&mut self, window_id: WindowId) {
-        if self.relaunch_in_flight {
+        if self.is_handing_off() {
             tracing::debug!(
                 window_id = ?window_id,
-                "a relaunch is already in flight"
-            );
-            return;
-        }
-        if self.update.helper_starting {
-            tracing::debug!(
-                window_id = ?window_id,
-                "the relaunch is deferred while the update helper starts"
+                "the relaunch is deferred while the app hands off"
             );
             return;
         }

@@ -14,6 +14,18 @@ fn test_release(version: &str) -> Release {
     }
 }
 
+fn test_version(version: &str) -> AppVersion {
+    AppVersion::parse(version).expect("the test version parses")
+}
+
+fn test_build(updates_enabled: bool) -> RunningBuild {
+    RunningBuild {
+        version: test_version("0.1.0"),
+        root: None,
+        updates_enabled,
+    }
+}
+
 #[test]
 fn test_install_decision_covers_absent_idle_and_open_windows() {
     assert_eq!(install_decision(false, 0, 0), InstallDecision::None);
@@ -62,13 +74,17 @@ fn test_busy_work_counts_each_job() {
         if cfg!(feature = "gdrive") { 8 } else { 7 }
     );
     assert!(busy.has_capture());
+    assert!(busy.has_clipboard_read());
+    assert!(busy.has_recording());
 
     busy.finish_capture();
     assert!(!busy.has_capture());
     busy.finish_clipboard_read();
+    assert!(!busy.has_clipboard_read());
     busy.finish_upload();
     busy.finish_copy();
     busy.finish_recording();
+    assert!(!busy.has_recording());
     busy.finish_export();
     finish_gdrive_auth(&mut busy);
     busy.finish_sftp_test();
@@ -80,86 +96,184 @@ fn test_busy_work_counts_each_job() {
 
 #[test]
 fn test_manual_check_marks_a_preparing_request_manual() {
-    let version = AppVersion::parse("0.2.0").expect("the test version parses");
+    let version = test_version("0.2.0");
     let mut state = UpdateState {
         active: Some(ActiveCheck {
             id: 3,
-            manual: false,
+            origin: CheckOrigin::Automatic,
             phase: CheckPhase::Preparing { version },
         }),
         ..UpdateState::default()
     };
 
-    assert_eq!(state.mark_manual(), Some(CheckPhase::Preparing { version }));
-    assert!(
-        state.active.expect("the request stays active").manual,
+    assert_eq!(
+        state.mark_manual(CheckOrigin::Preferences),
+        Some(CheckPhase::Preparing { version })
+    );
+    assert_eq!(
+        state.active.expect("the request stays active").origin,
+        CheckOrigin::Preferences,
         "a manual check must own the running preparation"
     );
 }
 
 #[test]
-fn test_check_action_covers_every_branch() {
-    let version = AppVersion::parse("0.1.0").expect("the test version parses");
-    let build = |updates_enabled| RunningBuild {
-        version,
-        root: None,
-        updates_enabled,
+fn test_mark_manual_keeps_the_strongest_origin() {
+    let version = test_version("0.2.0");
+    let mut state = UpdateState {
+        active: Some(ActiveCheck {
+            id: 3,
+            origin: CheckOrigin::Tray,
+            phase: CheckPhase::Preparing { version },
+        }),
+        ..UpdateState::default()
     };
+
+    assert_eq!(
+        state.mark_manual(CheckOrigin::Preferences),
+        Some(CheckPhase::Preparing { version })
+    );
+    assert_eq!(
+        state.active.expect("the request stays active").origin,
+        CheckOrigin::Tray,
+        "a later Preferences request must not downgrade the tray origin"
+    );
+
+    state.active = Some(ActiveCheck {
+        id: 3,
+        origin: CheckOrigin::Preferences,
+        phase: CheckPhase::Preparing { version },
+    });
+    state.mark_manual(CheckOrigin::Tray);
+    assert_eq!(
+        state.active.expect("the request stays active").origin,
+        CheckOrigin::Tray,
+        "a later Tray request must upgrade the Preferences origin"
+    );
+}
+
+#[test]
+fn test_invalidate_abandons_a_waiting_install() {
+    let mut state = UpdateState {
+        installing: true,
+        ..UpdateState::default()
+    };
+
+    state.invalidate();
+
+    assert!(
+        !state.installing,
+        "a discarded candidate must not keep the app in handoff"
+    );
+}
+
+#[test]
+fn test_check_action_covers_every_branch() {
+    let version = test_version("0.1.0");
     let active = |phase| {
         Some(ActiveCheck {
             id: 1,
-            manual: false,
+            origin: CheckOrigin::Tray,
             phase,
         })
     };
 
     assert_eq!(
-        check_action(true, Some(&build(true)), None, false, None, true),
+        check_action(
+            true,
+            Some(&test_build(true)),
+            None,
+            false,
+            None,
+            CheckOrigin::Tray
+        ),
         CheckAction::Ignore,
         "a handing-off app ignores every request"
     );
     assert_eq!(
-        check_action(false, None, Some("broken plist"), false, None, true),
+        check_action(
+            false,
+            None,
+            Some("broken plist"),
+            false,
+            None,
+            CheckOrigin::Tray
+        ),
         CheckAction::ReportFailedDiscovery {
             error: "broken plist".to_string()
         }
     );
     assert_eq!(
-        check_action(false, None, Some("broken plist"), false, None, false),
+        check_action(
+            false,
+            None,
+            Some("broken plist"),
+            false,
+            None,
+            CheckOrigin::Automatic
+        ),
         CheckAction::Ignore
     );
     assert_eq!(
-        check_action(false, None, None, false, None, true),
+        check_action(false, None, None, false, None, CheckOrigin::Preferences),
         CheckAction::WaitForDiscovery
     );
     assert_eq!(
-        check_action(false, None, None, false, None, false),
-        CheckAction::Ignore
-    );
-    assert_eq!(
-        check_action(false, Some(&build(false)), None, false, None, true),
-        CheckAction::ReportUnavailable
-    );
-    assert_eq!(
-        check_action(false, Some(&build(false)), None, false, None, false),
-        CheckAction::Ignore
-    );
-    assert_eq!(
-        check_action(false, Some(&build(true)), None, true, None, true),
-        CheckAction::ReportPending
-    );
-    assert_eq!(
-        check_action(false, Some(&build(true)), None, true, None, false),
+        check_action(false, None, None, false, None, CheckOrigin::Automatic),
         CheckAction::Ignore
     );
     assert_eq!(
         check_action(
             false,
-            Some(&build(true)),
+            Some(&test_build(false)),
+            None,
+            false,
+            None,
+            CheckOrigin::Tray
+        ),
+        CheckAction::ReportUnavailable
+    );
+    assert_eq!(
+        check_action(
+            false,
+            Some(&test_build(false)),
+            None,
+            false,
+            None,
+            CheckOrigin::Automatic
+        ),
+        CheckAction::Ignore
+    );
+    assert_eq!(
+        check_action(
+            false,
+            Some(&test_build(true)),
+            None,
+            true,
+            None,
+            CheckOrigin::Tray
+        ),
+        CheckAction::Ignore
+    );
+    assert_eq!(
+        check_action(
+            false,
+            Some(&test_build(true)),
+            None,
+            true,
+            None,
+            CheckOrigin::Automatic
+        ),
+        CheckAction::Ignore
+    );
+    assert_eq!(
+        check_action(
+            false,
+            Some(&test_build(true)),
             None,
             false,
             active(CheckPhase::Checking),
-            true,
+            CheckOrigin::Preferences,
         ),
         CheckAction::JoinManual {
             phase: CheckPhase::Checking
@@ -168,11 +282,11 @@ fn test_check_action_covers_every_branch() {
     assert_eq!(
         check_action(
             false,
-            Some(&build(true)),
+            Some(&test_build(true)),
             None,
             false,
             active(CheckPhase::Preparing { version }),
-            true,
+            CheckOrigin::Tray,
         ),
         CheckAction::JoinManual {
             phase: CheckPhase::Preparing { version }
@@ -181,20 +295,34 @@ fn test_check_action_covers_every_branch() {
     assert_eq!(
         check_action(
             false,
-            Some(&build(true)),
+            Some(&test_build(true)),
             None,
             false,
             active(CheckPhase::Checking),
-            false,
+            CheckOrigin::Automatic,
         ),
         CheckAction::Ignore
     );
     assert_eq!(
-        check_action(false, Some(&build(true)), None, false, None, false),
+        check_action(
+            false,
+            Some(&test_build(true)),
+            None,
+            false,
+            None,
+            CheckOrigin::Automatic
+        ),
         CheckAction::Start
     );
     assert_eq!(
-        check_action(false, Some(&build(true)), None, false, None, true),
+        check_action(
+            false,
+            Some(&test_build(true)),
+            None,
+            false,
+            None,
+            CheckOrigin::Tray
+        ),
         CheckAction::Start
     );
 }
@@ -216,7 +344,7 @@ fn test_manual_check_failure_is_logged() {
     let notifier = MockNotifier::new();
 
     tracing::subscriber::with_default(subscriber, || {
-        report_check_result(true, &Err("offline".to_string()), &notifier);
+        report_check_result(CheckOrigin::Tray, &Err("offline".to_string()), &notifier);
     });
 
     let logged = std::fs::read_to_string(&path).expect("the log file is readable");
@@ -242,7 +370,7 @@ fn test_manual_check_notifies_each_outcome() {
 
     let notifier = MockNotifier::new();
     let release = test_release("0.2.0");
-    report_check_result(true, &Ok(Some(release)), &notifier);
+    report_check_result(CheckOrigin::Tray, &Ok(Some(release)), &notifier);
     let sent = notifier.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, NOTIFICATION_TITLE);
@@ -275,12 +403,38 @@ fn test_manual_check_notifies_each_outcome() {
 }
 
 #[test]
+fn test_report_check_result_notifies_only_for_the_tray() {
+    let notifier = MockNotifier::new();
+
+    report_check_result(CheckOrigin::Preferences, &Ok(None), &notifier);
+    assert!(
+        notifier.sent().is_empty(),
+        "a Preferences check must report only in its row"
+    );
+
+    report_check_result(CheckOrigin::Tray, &Ok(None), &notifier);
+    assert_eq!(
+        notifier.sent().len(),
+        1,
+        "a tray check still notifies its outcome"
+    );
+}
+
+#[test]
 fn test_automatic_failure_only_logs() {
     let notifier = MockNotifier::new();
 
-    report_check_result(false, &Err("offline".to_string()), &notifier);
-    report_check_result(false, &Ok(None), &notifier);
-    report_check_result(false, &Ok(Some(test_release("0.2.0"))), &notifier);
+    report_check_result(
+        CheckOrigin::Automatic,
+        &Err("offline".to_string()),
+        &notifier,
+    );
+    report_check_result(CheckOrigin::Automatic, &Ok(None), &notifier);
+    report_check_result(
+        CheckOrigin::Automatic,
+        &Ok(Some(test_release("0.2.0"))),
+        &notifier,
+    );
 
     assert!(
         notifier.sent().is_empty(),
@@ -301,7 +455,7 @@ fn test_stale_ready_result_discards_candidate() {
     let mut state = UpdateState {
         active: Some(ActiveCheck {
             id: 7,
-            manual: false,
+            origin: CheckOrigin::Automatic,
             phase: CheckPhase::Preparing {
                 version: release.version,
             },
@@ -329,6 +483,7 @@ fn test_helper_spawn_failure_keeps_app_running() {
     let notifier = MockNotifier::new();
     let mut state = UpdateState {
         helper_starting: true,
+        installing: true,
         ..UpdateState::default()
     };
 
@@ -336,6 +491,10 @@ fn test_helper_spawn_failure_keeps_app_running() {
 
     assert_eq!(outcome, HelperOutcome::Continue);
     assert!(!state.helper_starting);
+    assert!(
+        !state.installing,
+        "a failed helper start must stop the install handoff"
+    );
     let sent = notifier.sent();
     assert_eq!(sent.len(), 1);
     assert!(
@@ -350,6 +509,7 @@ fn test_helper_spawn_success_exits() {
     let notifier = MockNotifier::new();
     let mut state = UpdateState {
         helper_starting: true,
+        installing: true,
         ..UpdateState::default()
     };
 
@@ -367,7 +527,7 @@ fn test_request_ids_follow_the_check_phase() {
 
     state.active = Some(ActiveCheck {
         id,
-        manual: false,
+        origin: CheckOrigin::Automatic,
         phase: CheckPhase::Checking,
     });
     assert!(state.accepts_checked(id));
@@ -375,9 +535,9 @@ fn test_request_ids_follow_the_check_phase() {
 
     state.active = Some(ActiveCheck {
         id,
-        manual: true,
+        origin: CheckOrigin::Tray,
         phase: CheckPhase::Preparing {
-            version: AppVersion::parse("0.2.0").expect("valid"),
+            version: test_version("0.2.0"),
         },
     });
     assert!(!state.accepts_checked(id));
@@ -390,7 +550,7 @@ fn test_request_ids_follow_the_check_phase() {
 
 #[test]
 fn test_messages_name_the_update_version() {
-    let version = AppVersion::parse("0.2.0-nightly.20261204.1").expect("valid");
+    let version = test_version("0.2.0-nightly.20261204.1");
 
     assert_eq!(
         downloading_message(&version),
@@ -423,7 +583,7 @@ fn test_automatic_up_to_date_is_logged_at_info() {
     let result: Result<Option<Release>, String> = Ok(None);
 
     tracing::subscriber::with_default(subscriber, || {
-        report_check_result(false, &result, &notifier);
+        report_check_result(CheckOrigin::Automatic, &result, &notifier);
     });
 
     let logged = std::fs::read_to_string(&path).expect("the log file is readable");
@@ -431,6 +591,185 @@ fn test_automatic_up_to_date_is_logged_at_info() {
         logged.contains("the running build is up to date"),
         "an automatic up-to-date result must be logged at info: {logged}"
     );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn test_install_dialog_skips_when_nothing_is_lost() {
+    let context = InstallContext::default();
+    let busy = BusyWork::default();
+
+    assert!(
+        install_dialog("0.2.0", &context, &busy).is_none(),
+        "an idle app with nothing to lose installs without a dialog"
+    );
+}
+
+#[test]
+fn test_install_dialog_offers_only_later_while_recording() {
+    let mut busy = BusyWork::default();
+    busy.start_recording();
+
+    let dialog = install_dialog("0.2.0", &InstallContext::default(), &busy)
+        .expect("a recording opens the dialog");
+
+    assert_eq!(dialog.title, "minisnap 0.2.0 is ready");
+    assert_eq!(dialog.body, CAPTURE_BODY);
+    assert!(
+        !dialog.offer_install,
+        "a recording must not offer Install Now"
+    );
+}
+
+#[test]
+fn test_install_dialog_offers_only_later_while_capture_runs() {
+    let mut busy = BusyWork::default();
+    busy.start_capture();
+
+    let dialog = install_dialog("0.2.0", &InstallContext::default(), &busy)
+        .expect("a running capture opens the dialog");
+
+    assert_eq!(dialog.body, CAPTURE_BODY);
+    assert!(
+        !dialog.offer_install,
+        "a capture must not offer Install Now"
+    );
+}
+
+#[test]
+fn test_install_dialog_offers_only_later_while_clipboard_read_runs() {
+    let mut busy = BusyWork::default();
+    busy.start_clipboard_read();
+
+    let dialog = install_dialog("0.2.0", &InstallContext::default(), &busy)
+        .expect("a running clipboard read opens the dialog");
+
+    assert_eq!(dialog.body, CAPTURE_BODY);
+    assert!(
+        !dialog.offer_install,
+        "a clipboard read must not offer Install Now"
+    );
+}
+
+#[test]
+fn test_install_dialog_lists_images_results_and_preferences() {
+    let context = InstallContext {
+        editors: 2,
+        clips: 1,
+        preferences_unsaved: true,
+        other_windows: 0,
+    };
+    let dialog = install_dialog("0.2.0", &context, &BusyWork::default())
+        .expect("an open window opens the dialog");
+
+    assert!(dialog.offer_install);
+    let lines: Vec<&str> = dialog.body.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "2 open images will close",
+            "1 recording window will close",
+            "Unsaved Preferences changes will be lost",
+        ]
+    );
+
+    let single = InstallContext {
+        editors: 1,
+        clips: 2,
+        preferences_unsaved: false,
+        other_windows: 0,
+    };
+    let dialog =
+        install_dialog("0.2.0", &single, &BusyWork::default()).expect("a window opens the dialog");
+    assert_eq!(
+        dialog.body.lines().collect::<Vec<_>>(),
+        vec!["1 open image will close", "2 recording windows will close",]
+    );
+
+    let other = InstallContext {
+        other_windows: 1,
+        ..InstallContext::default()
+    };
+    let dialog =
+        install_dialog("0.2.0", &other, &BusyWork::default()).expect("a window opens the dialog");
+    assert_eq!(dialog.body, CLOSE_AND_RELAUNCH_BODY);
+}
+
+#[test]
+fn test_install_dialog_mentions_waiting_while_work_runs() {
+    let mut busy = BusyWork::default();
+    busy.start_upload();
+
+    let dialog =
+        install_dialog("0.2.0", &InstallContext::default(), &busy).expect("work opens the dialog");
+
+    assert!(dialog.offer_install, "Install Now stays available");
+    assert_eq!(dialog.body, WORK_WAITING_BODY);
+}
+
+#[test]
+fn test_update_row_covers_each_state() {
+    let mut state = UpdateState::default();
+    assert_eq!(state.row(), UpdateRow::NotChecked);
+    assert_eq!(state.row().text(), "Not checked yet");
+    assert_eq!(state.row().button(), UpdateRowButton::Check);
+    assert!(state.row().enabled());
+    assert!(!state.row().spinner());
+
+    let version = test_version("0.2.0");
+    state.build = Some(test_build(true));
+    state.active = Some(ActiveCheck {
+        id: 1,
+        origin: CheckOrigin::Tray,
+        phase: CheckPhase::Checking,
+    });
+    let row = state.row();
+    assert_eq!(row, UpdateRow::Checking);
+    assert!(row.spinner());
+    assert!(!row.enabled());
+
+    state.active = Some(ActiveCheck {
+        id: 1,
+        origin: CheckOrigin::Tray,
+        phase: CheckPhase::Preparing { version },
+    });
+    let row = state.row();
+    assert_eq!(row, UpdateRow::Downloading("0.2.0".to_string()));
+    assert_eq!(row.text(), "Downloading 0.2.0…");
+
+    state.active = None;
+    state.last_check = Some(CheckOutcome::UpToDate);
+    let row = state.row();
+    assert_eq!(row, UpdateRow::UpToDate);
+    assert_eq!(row.text(), "Minisnap is up to date");
+
+    state.last_check = Some(CheckOutcome::Failed("offline".to_string()));
+    let row = state.row();
+    assert_eq!(row.text(), "Update check failed: offline");
+    assert!(!row.spinner());
+
+    let root = std::env::temp_dir().join(format!("minisnap-row-app-{}", std::process::id()));
+    let stage = root.join("stage");
+    let staged_app = stage.join("minisnap.app");
+    std::fs::create_dir_all(&staged_app).expect("the fake staged app is created");
+    state.last_check = None;
+    state.pending = Some(PreparedUpdate::from_staged(
+        root.join("minisnap.app"),
+        staged_app,
+        stage.clone(),
+    ));
+    state.pending_version = Some(version);
+    let row = state.row();
+    assert_eq!(row, UpdateRow::Ready("0.2.0".to_string()));
+    assert_eq!(row.button(), UpdateRowButton::Install);
+    assert!(row.primary());
+    assert!(row.enabled());
+
+    state.pending = None;
+    state.build = Some(test_build(false));
+    assert_eq!(state.row(), UpdateRow::Unavailable);
+    assert!(!state.row().enabled());
 
     let _ = std::fs::remove_dir_all(&root);
 }

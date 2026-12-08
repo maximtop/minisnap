@@ -365,6 +365,42 @@ fn test_recording_panel_is_centred_on_the_selected_display() {
 }
 
 #[test]
+fn test_install_context_counts_images_results_and_preferences() {
+    let mut unsaved = prefs_state();
+    unsaved.filename_template = "changed-%Y".to_string();
+
+    let contents = [
+        WindowContent::Editor(Box::new(editor_state(20, 10))),
+        WindowContent::Editor(Box::new(editor_state(20, 10))),
+        WindowContent::Clip(Box::new(ClipState::new(RecordingExport::default()))),
+        WindowContent::Preferences(Box::new(prefs_state())),
+        WindowContent::Preferences(Box::new(unsaved)),
+        WindowContent::HostKeyPrompt(host_key_prompt()),
+        WindowContent::Onboarding(onboarding_window_state()),
+        panel_content(),
+    ];
+    let summary = summarize_contents(contents.iter());
+
+    assert_eq!(summary.editors, 2, "every editor counts");
+    assert_eq!(summary.clips, 1, "every result window counts");
+    assert!(
+        summary.preferences_unsaved,
+        "an edited Preferences draft would be lost"
+    );
+    assert_eq!(
+        summary.other_windows, 2,
+        "onboarding and the host key prompt are other windows"
+    );
+
+    let panel = summarize_contents([panel_content()].iter());
+    assert_eq!(
+        panel,
+        crate::update_state::InstallContext::default(),
+        "the recording panel loses nothing and never holds the install back"
+    );
+}
+
+#[test]
 fn test_recording_panel_stays_out_of_the_dock_and_updater_counts() {
     let panel = panel_content();
     assert!(

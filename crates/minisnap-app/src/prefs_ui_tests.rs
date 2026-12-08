@@ -1806,6 +1806,64 @@ fn test_general_tab_update_channel_picker_and_running_version() {
 }
 
 #[test]
+fn test_general_tab_software_update_row_offers_install() {
+    let ctx = egui::Context::default();
+    let mut state = prefs_state();
+    state.update_row = UpdateRow::Ready("0.2.0".to_string());
+
+    let texts = frame_texts(&ctx, Vec::new(), |ctx| {
+        let _ = draw_prefs_ui(ctx, &mut state);
+    });
+    assert!(
+        texts.iter().any(|text| text == "Version 0.2.0 is ready"),
+        "the row must name the ready update: {texts:?}"
+    );
+    assert!(
+        widget_enabled("software_update_install").unwrap_or(false),
+        "a ready update offers Install and Relaunch"
+    );
+
+    let action = click_widget(&ctx, "software_update_install", |ctx| {
+        draw_prefs_ui(ctx, &mut state)
+    });
+    assert_eq!(action, PrefsAction::InstallAndRelaunch);
+}
+
+#[test]
+fn test_general_tab_software_update_row_reports_up_to_date_and_errors() {
+    let ctx = egui::Context::default();
+    let mut state = prefs_state();
+    state.update_row = UpdateRow::UpToDate;
+
+    let texts = frame_texts(&ctx, Vec::new(), |ctx| {
+        let _ = draw_prefs_ui(ctx, &mut state);
+    });
+    assert!(
+        texts.iter().any(|text| text == "Minisnap is up to date"),
+        "an up-to-date check reports in the row: {texts:?}"
+    );
+    assert!(
+        widget_enabled("software_update_check").unwrap_or(false),
+        "an up-to-date build can check again"
+    );
+
+    state.update_row = UpdateRow::Failed("offline".to_string());
+    let texts = frame_texts(&ctx, Vec::new(), |ctx| {
+        let _ = draw_prefs_ui(ctx, &mut state);
+    });
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "Update check failed: offline"),
+        "a failed check names the error: {texts:?}"
+    );
+    assert!(
+        widget_enabled("software_update_check").unwrap_or(false),
+        "a failed check can be retried"
+    );
+}
+
+#[test]
 fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
     for width in [660.0_f32, 480.0] {
         let ctx = egui::Context::default();
@@ -1847,6 +1905,45 @@ fn test_general_groups_align_labels_and_wrap_at_narrow_widths() {
                  {capture:?} vs {rect:?}"
             );
         }
+
+        let updates = widget_rect("updates_group").expect("the Updates group is recorded");
+        let update_status =
+            widget_rect("software_update_status").expect("the software update status is recorded");
+        let update_check =
+            widget_rect("software_update_check").expect("the software update button is recorded");
+        for (rect, what) in [
+            (update_status, "software update status"),
+            (update_check, "software update button"),
+        ] {
+            assert!(
+                updates.contains_rect(rect),
+                "`{what}` must sit inside the Updates group at {width} pt: \
+                 {updates:?} vs {rect:?}"
+            );
+        }
+
+        state.update_row = UpdateRow::Ready("0.1.0-nightly.20261208.1".to_string());
+        for _ in 0..2 {
+            run_frame_with_screen(&ctx, [width, PREFS_SCREEN[1]], Vec::new(), |ctx| {
+                let _ = draw_prefs_ui(ctx, &mut state);
+            });
+        }
+        let shapes = frame_shapes_with_screen(&ctx, [width, PREFS_SCREEN[1]], Vec::new(), |ctx| {
+            let _ = draw_prefs_ui(ctx, &mut state);
+        });
+        let long_status = find_text_shape(&shapes, |shape| {
+            shape.galley.text() == "Version 0.1.0-nightly.20261208.1 is ready"
+        })
+        .expect("the long update status is painted");
+        let status_right = long_status.pos.x + long_status.galley.size().x;
+        let install = widget_rect("software_update_install")
+            .expect("the Install and Relaunch button is recorded");
+        assert!(
+            status_right <= install.left(),
+            "a long nightly status must wrap left of the button at {width} pt: \
+             right {status_right} vs left {}",
+            install.left()
+        );
 
         #[cfg(feature = "gdrive")]
         {

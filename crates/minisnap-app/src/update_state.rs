@@ -14,8 +14,41 @@ pub(crate) const UP_TO_DATE_MESSAGE: &str = "Minisnap is up to date";
 pub(crate) const UPDATE_UNAVAILABLE_MESSAGE: &str =
     "Automatic updates are unavailable for this build";
 
-/// Message sent when a verified update waits for the app to become idle.
-pub(crate) const UPDATE_READY_MESSAGE: &str = "The update will install when no minisnap window is open and no capture, recording, export, upload, or copy is running";
+/// Tray item text while a verified update waits to install.
+const INSTALL_UPDATE_LABEL: &str = "Install Update...";
+
+/// Tray item text when no verified update waits.
+const CHECK_FOR_UPDATES_LABEL: &str = "Check for Updates";
+
+/// Dialog line that names the busy work delaying the install.
+const WORK_WAITING_BODY: &str = "minisnap relaunches when the current work finishes";
+
+/// Dialog line used when the closing windows lose nothing listed.
+const CLOSE_AND_RELAUNCH_BODY: &str = "minisnap closes its windows and relaunches";
+
+/// Dialog line shown while a capture, clipboard read, or recording runs.
+const CAPTURE_BODY: &str = "Finish the capture or recording to install the update. It installs by itself once minisnap is idle.";
+
+/// Who asked for an update check.
+///
+/// Ordered by how strongly an origin owns a check: a later request takes over
+/// only from a weaker one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CheckOrigin {
+    /// The scheduled or configuration-triggered check.
+    Automatic,
+    /// The **Check for Updates** button in Preferences.
+    Preferences,
+    /// The menu bar item.
+    Tray,
+}
+
+impl CheckOrigin {
+    /// Whether the user asked for this check.
+    fn is_manual(self) -> bool {
+        matches!(self, Self::Tray | Self::Preferences)
+    }
+}
 
 /// What to do with a verified update right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +101,11 @@ impl BusyWork {
         self.clipboard_reads = self.clipboard_reads.saturating_sub(1);
     }
 
+    /// Whether a clipboard read is already running.
+    pub(crate) fn has_clipboard_read(&self) -> bool {
+        self.clipboard_reads > 0
+    }
+
     /// Mark an upload as started.
     pub(crate) fn start_upload(&mut self) {
         self.uploads = self.uploads.saturating_add(1);
@@ -96,6 +134,11 @@ impl BusyWork {
     /// Mark a recording result as handled, including failures and discards.
     pub(crate) fn finish_recording(&mut self) {
         self.recordings = self.recordings.saturating_sub(1);
+    }
+
+    /// Whether a recording or its area selection is running.
+    pub(crate) fn has_recording(&self) -> bool {
+        self.recordings > 0
     }
 
     /// Mark an export as started.
@@ -158,6 +201,172 @@ pub fn install_decision(
     }
 }
 
+/// What closing windows for an install loses, and what work still runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct InstallContext {
+    /// Open editor windows.
+    pub editors: usize,
+    /// Open result windows.
+    pub clips: usize,
+    /// Whether the open Preferences window has unsaved changes.
+    pub preferences_unsaved: bool,
+    /// Windows that are neither an editor, a result, nor Preferences.
+    pub other_windows: usize,
+}
+
+/// The native dialog shown before an install that has something to lose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstallDialog {
+    /// Alert title naming the update.
+    pub title: String,
+    /// Alert body listing what closing loses and what work still runs.
+    pub body: String,
+    /// Whether the alert offers **Install Now** beside **Later**.
+    pub offer_install: bool,
+}
+
+/// Build the alert for an install, or `None` when it can proceed directly.
+///
+/// A clean Preferences window loses nothing, so it installs without a dialog.
+pub(crate) fn install_dialog(
+    version: &str,
+    context: &InstallContext,
+    busy: &BusyWork,
+) -> Option<InstallDialog> {
+    let title = format!("minisnap {version} is ready");
+
+    if busy.has_capture() || busy.has_clipboard_read() || busy.has_recording() {
+        return Some(InstallDialog {
+            title,
+            body: CAPTURE_BODY.to_string(),
+            offer_install: false,
+        });
+    }
+
+    let only_clean_preferences = context.editors == 0
+        && context.clips == 0
+        && context.other_windows == 0
+        && !context.preferences_unsaved;
+    if only_clean_preferences && busy.in_flight() == 0 {
+        return None;
+    }
+
+    let mut lines = Vec::new();
+    match context.editors {
+        0 => {}
+        1 => lines.push("1 open image will close".to_string()),
+        count => lines.push(format!("{count} open images will close")),
+    }
+    match context.clips {
+        0 => {}
+        1 => lines.push("1 recording window will close".to_string()),
+        count => lines.push(format!("{count} recording windows will close")),
+    }
+    if context.preferences_unsaved {
+        lines.push("Unsaved Preferences changes will be lost".to_string());
+    }
+    if busy.in_flight() > 0 {
+        lines.push(WORK_WAITING_BODY.to_string());
+    }
+    if lines.is_empty() {
+        lines.push(CLOSE_AND_RELAUNCH_BODY.to_string());
+    }
+
+    Some(InstallDialog {
+        title,
+        body: lines.join("\n"),
+        offer_install: true,
+    })
+}
+
+/// Tray item text for whether a verified update waits.
+pub(crate) fn update_menu_label(pending: bool) -> &'static str {
+    if pending {
+        INSTALL_UPDATE_LABEL
+    } else {
+        CHECK_FOR_UPDATES_LABEL
+    }
+}
+
+/// A user-facing status for one finished check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CheckOutcome {
+    /// The running build is current.
+    UpToDate,
+    /// The check or the download failed.
+    Failed(String),
+}
+
+/// The button one Preferences update row shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpdateRowButton {
+    /// Check again.
+    Check,
+    /// Install the verified update.
+    Install,
+}
+
+/// The state of the **Software update** row in Preferences.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum UpdateRow {
+    /// No check has finished in this session.
+    #[default]
+    NotChecked,
+    /// A feed request is in flight.
+    Checking,
+    /// A selected release downloads and verifies.
+    Downloading(String),
+    /// The running build is current.
+    UpToDate,
+    /// A verified update waits for the user.
+    Ready(String),
+    /// The last check or download failed.
+    Failed(String),
+    /// This build cannot install updates.
+    Unavailable,
+}
+
+impl UpdateRow {
+    /// Status text shown left of the button.
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::NotChecked => "Not checked yet".to_string(),
+            Self::Checking => "Checking…".to_string(),
+            Self::Downloading(version) => format!("Downloading {version}…"),
+            Self::UpToDate => "Minisnap is up to date".to_string(),
+            Self::Ready(version) => format!("Version {version} is ready"),
+            Self::Failed(error) => format!("Update check failed: {error}"),
+            Self::Unavailable => "Updates are unavailable for this build".to_string(),
+        }
+    }
+
+    /// The single button shown right of the status text.
+    pub(crate) fn button(&self) -> UpdateRowButton {
+        match self {
+            Self::Ready(_) => UpdateRowButton::Install,
+            _ => UpdateRowButton::Check,
+        }
+    }
+
+    /// Whether the button accepts a click.
+    pub(crate) fn enabled(&self) -> bool {
+        matches!(
+            self,
+            Self::NotChecked | Self::UpToDate | Self::Ready(_) | Self::Failed(_)
+        )
+    }
+
+    /// Whether the status text uses a spinner.
+    pub(crate) fn spinner(&self) -> bool {
+        matches!(self, Self::Checking | Self::Downloading(_))
+    }
+
+    /// Whether the button is the primary install action.
+    pub(crate) fn primary(&self) -> bool {
+        matches!(self, Self::Ready(_))
+    }
+}
+
 /// What one update check request should do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CheckAction {
@@ -167,8 +376,6 @@ pub(crate) enum CheckAction {
     ReportFailedDiscovery { error: String },
     /// A manual check found that this build cannot install updates.
     ReportUnavailable,
-    /// A manual check found an update already waiting to install.
-    ReportPending,
     /// A manual check joined the request in flight.
     JoinManual { phase: CheckPhase },
     /// A manual check arrived before startup discovery finished.
@@ -184,11 +391,12 @@ pub(crate) fn check_action(
     init_error: Option<&str>,
     pending: bool,
     active: Option<ActiveCheck>,
-    manual: bool,
+    origin: CheckOrigin,
 ) -> CheckAction {
     if handing_off {
         return CheckAction::Ignore;
     }
+    let manual = origin.is_manual();
 
     let Some(build) = build else {
         return match init_error {
@@ -210,11 +418,7 @@ pub(crate) fn check_action(
     }
 
     if pending {
-        return if manual {
-            CheckAction::ReportPending
-        } else {
-            CheckAction::Ignore
-        };
+        return CheckAction::Ignore;
     }
 
     if let Some(active) = active {
@@ -247,8 +451,8 @@ pub(crate) enum CheckPhase {
 pub(crate) struct ActiveCheck {
     /// Request identity carried through every event.
     pub id: u64,
-    /// Whether the user asked for this check.
-    pub manual: bool,
+    /// Who asked for this check.
+    pub origin: CheckOrigin,
     /// Stage the request is in.
     pub phase: CheckPhase,
 }
@@ -279,10 +483,14 @@ pub(crate) struct UpdateState {
     pub pending_version: Option<AppVersion>,
     /// Whether the helper is starting and new windows must wait.
     pub helper_starting: bool,
+    /// Whether the user chose **Install Now** and the app waits to hand off.
+    pub installing: bool,
     /// A manual check arrived before startup discovery finished.
-    pub manual_after_init: bool,
+    pub manual_after_init: Option<CheckOrigin>,
     /// Why startup discovery failed, when it did.
     pub init_error: Option<String>,
+    /// Result of the last finished check, shown in Preferences.
+    pub last_check: Option<CheckOutcome>,
 }
 
 impl UpdateState {
@@ -322,19 +530,62 @@ impl UpdateState {
     }
 
     /// Mark the request in flight as user-requested and report its phase.
-    pub(crate) fn mark_manual(&mut self) -> Option<CheckPhase> {
+    ///
+    /// Tray outranks Preferences, which outranks Automatic, so a later weaker
+    /// request never downgrades the origin.
+    pub(crate) fn mark_manual(&mut self, origin: CheckOrigin) -> Option<CheckPhase> {
         let active = self.active.as_mut()?;
-        active.manual = true;
+        if origin > active.origin {
+            active.origin = origin;
+        }
         Some(active.phase)
+    }
+
+    /// The status Preferences shows for this state.
+    pub(crate) fn row(&self) -> UpdateRow {
+        if self.pending.is_some() {
+            let version = self
+                .pending_version
+                .as_ref()
+                .map(AppVersion::short_version)
+                .unwrap_or_default();
+            return UpdateRow::Ready(version);
+        }
+
+        if let Some(active) = self.active {
+            return match active.phase {
+                CheckPhase::Checking => UpdateRow::Checking,
+                CheckPhase::Preparing { version } => {
+                    UpdateRow::Downloading(version.short_version())
+                }
+            };
+        }
+
+        match &self.build {
+            Some(build) if !build.updates_enabled => UpdateRow::Unavailable,
+            None => match &self.init_error {
+                Some(error) => UpdateRow::Failed(error.clone()),
+                None => UpdateRow::NotChecked,
+            },
+            Some(_) => match &self.last_check {
+                Some(CheckOutcome::UpToDate) => UpdateRow::UpToDate,
+                Some(CheckOutcome::Failed(error)) => UpdateRow::Failed(error.clone()),
+                None => UpdateRow::NotChecked,
+            },
+        }
     }
 
     /// Drop in-flight work and discard any staged candidate.
     ///
-    /// Workers keep running; their results are discarded when they arrive.
+    /// Workers keep running; their results are discarded when they arrive. A
+    /// chosen install that has not reached the helper is abandoned too, so the
+    /// app never stays in handoff without an update to install.
     pub(crate) fn invalidate(&mut self) {
         self.active = None;
         self.pending = None;
         self.pending_version = None;
+        self.last_check = None;
+        self.installing = false;
         self.last_request_id = self.last_request_id.wrapping_add(1);
     }
 
@@ -348,6 +599,7 @@ impl UpdateState {
             Ok(()) => HelperOutcome::Exit,
             Err(err) => {
                 self.helper_starting = false;
+                self.installing = false;
                 tracing::warn!(error = %err, "the update helper did not start");
                 notifier.send(
                     NOTIFICATION_TITLE,
@@ -361,10 +613,11 @@ impl UpdateState {
 
 /// Report the result of one feed check.
 ///
-/// A manual check always notifies. An automatic check only logs, so the user
-/// sees no notification unless they asked for the check.
+/// A tray check always notifies. A Preferences check only updates its row, and
+/// an automatic check only logs, so the user sees no notification unless they
+/// asked for the check from the menu bar.
 pub(crate) fn report_check_result(
-    manual: bool,
+    origin: CheckOrigin,
     result: &Result<Option<Release>, String>,
     notifier: &dyn Notifier,
 ) {
@@ -375,7 +628,7 @@ pub(crate) fn report_check_result(
         ),
         Ok(None) => tracing::info!("the running build is up to date"),
         Err(err) => {
-            if manual {
+            if origin.is_manual() {
                 tracing::warn!(error = %err, "the manual update check failed");
             } else {
                 tracing::warn!(error = %err, "the automatic update check failed");
@@ -383,12 +636,12 @@ pub(crate) fn report_check_result(
         }
     }
 
-    if manual {
+    if origin == CheckOrigin::Tray {
         report_manual_check(result, notifier);
     }
 }
 
-/// Send the message one manual check result produces.
+/// Send the message one tray check result produces.
 pub(crate) fn report_manual_check(
     result: &Result<Option<Release>, String>,
     notifier: &dyn Notifier,

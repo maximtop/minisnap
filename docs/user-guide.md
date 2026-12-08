@@ -194,9 +194,20 @@ build number. The newest seven nightly releases and their tags are kept.
 
 minisnap checks for updates 30 seconds after launch and every six hours.
 Choose **Check for Updates** in the menu bar to check immediately. minisnap
-verifies the SHA-256 digest, team signature, and notarization. It installs
-when its windows are closed and capture, recording, export, upload, and copy
-have finished. The app relaunches and reports the update in a notification.
+verifies the SHA-256 digest, team signature, and notarization.
+
+When nothing would be lost, the update installs right away. Otherwise an alert
+shows when open images, result windows, or unsaved Preferences changes would
+close, or when work is running, and offers **Install Now** and **Later**.
+**Install Now** closes the windows without asking and installs once running
+work finishes. While a capture, clipboard read, or recording is in flight, the
+alert asks to finish it and offers only **Later**; the update then installs by
+itself once minisnap is idle. While an update waits, the menu bar item reads
+**Install Update...** and opens the same alert.
+
+Preferences, General tab, shows the update state in the **Software update**
+row. **Check for Updates** checks there and reports only in that row;
+**Install and Relaunch** installs as the alert does.
 
 Updates require a writable app bundle, such as a copy in `/Applications`.
 They are unavailable under `cargo run`. To test another releases endpoint,

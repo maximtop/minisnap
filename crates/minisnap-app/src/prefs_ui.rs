@@ -6,6 +6,7 @@ use crate::icons::Icon;
 use crate::prefs_state::{
     ConfigOverwritePrompt, HostKeyPromptState, PrefsSaveStatus, PrefsState, PrefsTab, SftpAuthKind,
 };
+use crate::update_state::{UpdateRow, UpdateRowButton};
 use crate::widgets::{ButtonKind, PillKind, RecorderFace};
 use global_hotkey::hotkey::Modifiers;
 #[cfg(feature = "gdrive")]
@@ -41,6 +42,8 @@ const OPERATION_STATUS_PANEL_ID: &str = "prefs_operation_status";
 const OPERATION_TEXT_MAX_HEIGHT: f32 = 96.0;
 /// Id the overwrite prompt window uses for its area.
 const OVERWRITE_WINDOW_TITLE: &str = "Overwrite config.toml?";
+/// Size of the check mark beside an up-to-date software update.
+const SOFTWARE_UPDATE_ICON: f32 = 14.0;
 /// Token help shown on the filename template field.
 const FILENAME_TOKEN_HELP: &str = "%Y — 4-digit year, %y — 2-digit year, %m — month, %d — day, %H — hour, %M — minutes, %S — seconds, %R — 5 random hex digits";
 /// Filename tokens offered as chips, with their record keys and tooltips.
@@ -78,6 +81,8 @@ pub enum PrefsAction {
     ConfirmOverwrite,
     ReloadConfig,
     CancelOverwrite,
+    CheckForUpdates,
+    InstallAndRelaunch,
 }
 
 fn button(ui: &mut egui::Ui, key: &'static str, kind: ButtonKind, label: &str) -> egui::Response {
@@ -451,7 +456,7 @@ pub fn draw_prefs_ui(ctx: &egui::Context, state: &mut PrefsState) -> PrefsAction
                         ui.set_min_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = crate::theme::SPACE_LG;
                         match state.active_tab {
-                            PrefsTab::GeneralHotkeys => draw_general_tab(ui, state),
+                            PrefsTab::GeneralHotkeys => draw_general_tab(ui, state, &mut action),
                             PrefsTab::Sftp => draw_sftp_tab(ui, state, &mut action),
                             #[cfg(feature = "gdrive")]
                             PrefsTab::GoogleDrive => draw_gdrive_tab(ui, state, &mut action),
@@ -480,6 +485,71 @@ fn save_status_pill(status: PrefsSaveStatus) -> (PillKind, &'static str) {
         PrefsSaveStatus::UnsavedChanges => (PillKind::Neutral, "Unsaved changes"),
         PrefsSaveStatus::Saved => (PillKind::Success, "Preferences saved"),
     }
+}
+
+/// One status line and its button for the **Software update** row.
+fn draw_software_update(ui: &mut egui::Ui, state: &PrefsState, action: &mut PrefsAction) {
+    let row = &state.update_row;
+    let text = row.text();
+    let (key, label, install_action) = match row.button() {
+        UpdateRowButton::Check => (
+            "software_update_check",
+            "Check for Updates",
+            PrefsAction::CheckForUpdates,
+        ),
+        UpdateRowButton::Install => (
+            "software_update_install",
+            "Install and Relaunch",
+            PrefsAction::InstallAndRelaunch,
+        ),
+    };
+    let gap = crate::theme::SPACE_SM;
+    let width = ui.available_width().max(0.0);
+    let status_width = (width - crate::widgets::button_width(ui, label) - gap).max(0.0);
+
+    ui.horizontal_top(|ui| {
+        let status = ui.allocate_ui_with_layout(
+            egui::Vec2::new(status_width, crate::theme::CONTROL_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+                if matches!(row, UpdateRow::UpToDate) {
+                    let tokens = crate::theme::tokens(ui.ctx());
+                    ui.spacing_mut().item_spacing.x = crate::theme::SPACE_SM;
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::Vec2::splat(SOFTWARE_UPDATE_ICON),
+                        egui::Sense::hover(),
+                    );
+                    crate::icons::paint(ui, Icon::Check, rect, tokens.success);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).color(tokens.success))
+                            .wrap_mode(egui::TextWrapMode::Wrap)
+                            .selectable(false),
+                    )
+                } else {
+                    let kind = if matches!(row, UpdateRow::Failed(_)) {
+                        PillKind::Danger
+                    } else if row.spinner() {
+                        PillKind::Busy
+                    } else {
+                        PillKind::Neutral
+                    };
+                    crate::widgets::status_pill_wrapped(ui, kind, &text, status_width)
+                }
+            },
+        );
+        crate::widget_record::record_widget("software_update_status", &status.inner);
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let kind = if row.primary() {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Default
+            };
+            if enabled_button(ui, key, row.enabled(), kind, label).clicked() {
+                *action = install_action;
+            }
+        });
+    });
 }
 
 fn draw_overwrite_dialog(
@@ -552,7 +622,7 @@ fn draw_overwrite_dialog(
     }
 }
 
-fn draw_general_tab(ui: &mut egui::Ui, state: &mut PrefsState) {
+fn draw_general_tab(ui: &mut egui::Ui, state: &mut PrefsState, action: &mut PrefsAction) {
     let defaults = HotkeyConfig::default();
     let appearance = crate::widgets::form_group(ui, "Appearance", |ui| {
         let label = crate::widgets::form_row(ui, "Theme", true, |ui| {
@@ -633,6 +703,10 @@ fn draw_general_tab(ui: &mut egui::Ui, state: &mut PrefsState) {
                 egui::Label::new(format!("Version {}", state.running_version)).selectable(false),
             );
             crate::widget_record::record_widget("running_version", &response);
+        });
+
+        crate::widgets::form_row(ui, "Software update", false, |ui| {
+            draw_software_update(ui, state, action);
         });
     });
     crate::widget_record::record_widget_rect("updates_group", updates);
