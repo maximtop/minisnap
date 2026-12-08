@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(any(test, feature = "test-util"))]
 use std::sync::{Mutex, MutexGuard};
 
@@ -95,22 +94,17 @@ impl Notifier for MacOsNotifier {
     }
 }
 
-/// Displays notifications through `UNUserNotificationCenter`.
+/// Sends notifications through `UNUserNotificationCenter`.
 ///
-/// Only a process running from an app bundle may build one: the center throws
-/// when the process has no bundle proxy. The struct holds no Objective-C
-/// object, so every thread may send through it; the center is fetched inside
-/// each `send`, which is safe on any thread.
-pub struct UserNotificationsNotifier {
-    sequence: AtomicU64,
-}
+/// Sending needs a process running from an app bundle: without a bundle proxy
+/// the center throws. The struct holds no Objective-C object, and each `send`
+/// fetches the center itself, so it stays safe on any thread.
+pub struct UserNotificationsNotifier;
 
 impl UserNotificationsNotifier {
     /// Build a notifier that talks to the system notification center.
     pub fn new() -> Self {
-        Self {
-            sequence: AtomicU64::new(0),
-        }
+        Self
     }
 }
 
@@ -122,8 +116,7 @@ impl Default for UserNotificationsNotifier {
 
 impl Notifier for UserNotificationsNotifier {
     fn send(&self, title: &str, body: &str) {
-        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let identifier = format!("minisnap-{sequence}");
+        let identifier = format!("minisnap-{:016x}", rand::random::<u64>());
         let title = title.to_string();
         let body = body.to_string();
 
@@ -210,8 +203,9 @@ impl NotificationDelegate {
 
 /// Install the delegate that shows notifications while minisnap is frontmost.
 ///
-/// The center keeps its delegate weakly, so the caller must hold the returned
-/// value for the whole process. Call it on the main thread, as
+/// Needs a process running from an app bundle: the center throws without a
+/// bundle proxy. The center keeps its delegate weakly, so the caller must hold
+/// the returned value for the whole process. Call it on the main thread, as
 /// `AppState::new` does.
 pub fn install_notification_delegate() -> Retained<NotificationDelegate> {
     let delegate = NotificationDelegate::new();
