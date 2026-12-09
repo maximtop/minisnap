@@ -159,9 +159,18 @@ impl EditorState {
         }
     }
 
-    /// Whether a layer drag is in flight.
-    pub fn is_live_layer_drag(&self) -> bool {
-        matches!(self.active_draft, Some(ActiveDraft::LayerDrag { .. }))
+    /// Whether the armed layer drag has moved past egui's click distance.
+    ///
+    /// A press that has not travelled is still a selection click, so the canvas
+    /// keeps painting the composite instead of falling back to the layers.
+    pub fn is_layer_drag_travelled(&self) -> bool {
+        matches!(
+            self.active_draft,
+            Some(ActiveDraft::LayerDrag {
+                travelled: true,
+                ..
+            })
+        )
     }
 
     /// Rectangle a layer paints at, including a live drag preview.

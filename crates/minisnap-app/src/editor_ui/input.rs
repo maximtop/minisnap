@@ -347,21 +347,20 @@ pub(super) fn handle_pointer(
         }
     }
 
+    // A layer drag previews only once the press travelled past a click, so a
+    // stationary hold or a plain selection click leaves the composite alone.
     if matches!(state.active_draft, Some(ActiveDraft::LayerDrag { .. }))
         && ctx.input(|input| input.pointer.primary_down())
         && let Some(pointer) = ctx.input(|input| input.pointer.latest_pos())
     {
-        let crossed = ctx.input(|input| input.pointer.is_decidedly_dragging());
-        if crossed {
-            state.mark_layer_drag_travelled();
-            state.gestures.mark_layer_travelled(true);
-        }
-        if crossed
-            || state
-                .gestures
-                .layer_press()
-                .is_some_and(|press| press.travelled)
+        if !state.is_layer_drag_travelled()
+            && state.gestures.layer_press().is_some_and(|press| {
+                travelled_past_click_distance(ctx, Pos2::from(press.screen), pointer)
+            })
         {
+            state.mark_layer_drag_travelled();
+        }
+        if state.is_layer_drag_travelled() {
             let image_point = transform.screen_to_image([pointer.x, pointer.y]);
             state.update_layer_drag(image_point);
         }
@@ -372,9 +371,7 @@ pub(super) fn handle_pointer(
         return;
     };
 
-    if response.dragged_by(egui::PointerButton::Primary)
-        && matches!(state.active_draft, Some(ActiveDraft::LayerDrag { .. }))
-    {
+    if response.dragged_by(egui::PointerButton::Primary) && state.is_layer_drag_travelled() {
         let image_point = transform.screen_to_image([pointer.x, pointer.y]);
         state.update_layer_drag(image_point);
         update_selection_cursor(ui, response, state, transform);
@@ -661,9 +658,10 @@ fn finish_layer_release(
         return true;
     }
 
-    let travelled = state.gestures.layer_press().is_some_and(|press| {
-        press.travelled || travelled_past_click_distance(ctx, Pos2::from(press.screen), pointer)
-    });
+    let travelled = state
+        .gestures
+        .layer_press()
+        .is_some_and(|press| travelled_past_click_distance(ctx, Pos2::from(press.screen), pointer));
     if ctx.input(|input| input.pointer.is_decidedly_dragging()) || travelled {
         let image_point = transform.screen_to_image([pointer.x, pointer.y]);
         state.update_layer_drag(image_point);

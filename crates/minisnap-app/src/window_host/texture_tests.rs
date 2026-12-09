@@ -20,14 +20,17 @@ fn layer_texture(textures: &EditorTextures, id: LayerId) -> egui::TextureId {
 
 /// Texture a frame paints as its document.
 fn painted_texture(textures: &EditorTextures) -> egui::TextureId {
-    textures.composite.unwrap_or_else(|| {
-        textures
-            .layers
-            .values()
-            .next()
-            .copied()
-            .unwrap_or(textures.placeholder)
-    })
+    textures
+        .composite
+        .map(|composite| composite.id)
+        .unwrap_or_else(|| {
+            textures
+                .layers
+                .values()
+                .next()
+                .copied()
+                .unwrap_or(textures.placeholder)
+        })
 }
 
 /// Colour image a frame uploaded for one texture id.
@@ -65,8 +68,9 @@ fn sync_frame(
     state: &mut EditorState,
     texture: &mut DocumentTextureState,
 ) -> (EditorTextures, egui::FullOutput) {
+    let mut sync_budget = SYNC_TEXTURE_PIXELS;
     crate::test_support::frame_output(ctx, max_side, |ctx| {
-        sync_document_texture(ctx, state, texture)
+        sync_document_texture(ctx, state, texture, &mut sync_budget)
     })
 }
 
@@ -350,6 +354,14 @@ fn test_composite_texture_falls_back_to_live_layers_during_layer_drag() {
 
     state.selection = Some(SelectedItem::Layer(top));
     state.begin_layer_drag(top, crate::editor_state::LayerGrip::Body, [70.0, 20.0]);
+    let (pressed, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert_eq!(
+        pressed.composite,
+        Some(composite),
+        "a press without travel keeps the composite on screen"
+    );
+
+    state.mark_layer_drag_travelled();
     state.update_layer_drag([72.0, 22.0]);
     let (during, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
     assert!(
@@ -393,6 +405,76 @@ fn test_composite_texture_falls_back_to_live_layers_during_layer_drag() {
         Some(composite),
         "a visibility change keeps the blur visible too"
     );
+}
+
+#[test]
+fn test_plain_document_releases_the_composite_and_keeps_a_running_job() {
+    let ctx = egui::Context::default();
+    let mut state = editor_state(100, 80);
+    assert!(state.commit_annotation(Annotation::Blur {
+        rect: rect([10.0, 10.0], [50.0, 50.0]),
+        strength: 4.0,
+    }));
+    let mut texture = DocumentTextureState::default();
+    let texture_key = state.texture_key();
+    let job = texture.start_job(texture_key);
+    texture.apply_result(job, texture_key, texture_key, test_color_image());
+    let (composite_frame, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert!(
+        composite_frame.composite.is_some(),
+        "the baked frame is painted while the blur exists"
+    );
+
+    assert!(state.undo(), "the blur is removed");
+    let texture_key = state.texture_key();
+    let job = texture.start_job(texture_key);
+    let (plain, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert!(
+        plain.composite.is_none(),
+        "a plain document paints its live layers"
+    );
+    assert!(
+        texture.committed().is_none(),
+        "the committed composite handle is released"
+    );
+    assert!(
+        texture.omission.is_none(),
+        "the omission handle is released too"
+    );
+    assert!(
+        texture.is_converting(),
+        "a running conversion stays tracked until its reply arrives"
+    );
+    assert!(matches!(
+        texture.apply_result(job, texture_key, texture_key, test_color_image()),
+        TextureApply::Applied
+    ));
+}
+
+#[test]
+fn test_layer_texture_conversions_share_one_frame_budget() {
+    let ctx = egui::Context::default();
+    let mut state = editor_state(40, 30);
+    let base = state.document.layers()[0].id;
+    let top = add_layer(&mut state, rect([10.0, 10.0], [30.0, 30.0]));
+    let mut texture = DocumentTextureState::default();
+    // The budget fits the base layer and leaves the top one to a worker.
+    let mut sync_budget = 1_200;
+    let (textures, _) = crate::test_support::frame_output(&ctx, 2048, |ctx| {
+        sync_document_texture(ctx, &mut state, &mut texture, &mut sync_budget)
+    });
+
+    assert!(
+        textures.layer_id(base).is_some(),
+        "the first layer uses the frame budget"
+    );
+    assert!(
+        textures.layer_id(top).is_none(),
+        "the second layer waits for its worker"
+    );
+    let conversions = texture.take_layer_conversions();
+    assert_eq!(conversions.len(), 1);
+    assert_eq!(conversions[0].layer_id, top);
 }
 
 #[test]
@@ -459,7 +541,7 @@ fn test_sync_document_texture_uploads_a_ready_composite() {
 
     let (textures, output) = sync_frame(&ctx, 2048, &mut state, &mut texture);
     let composite = textures.composite.expect("the ready composite uploads");
-    let uploaded = uploaded_color_image(&output, composite).expect("the composite is uploaded");
+    let uploaded = uploaded_color_image(&output, composite.id).expect("the composite is uploaded");
     assert_eq!(uploaded.size, [1, 1]);
     assert_eq!(
         uploaded.pixels[0],

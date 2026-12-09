@@ -4,13 +4,13 @@ use egui::{Color32, Pos2, Rect, Shape, Vec2};
 use minisnap_core::config::UploadDestination;
 use minisnap_core::document::{Annotation, EditCommand};
 
-use crate::document_texture::EditorTextures;
+use crate::document_texture::{CompositeTexture, EditorTextures};
 use crate::editor_state::ViewportTransform;
 
 use super::super::draw_editor_ui;
 use super::super::fonts::configure_egui_fonts;
 use super::super::test_helpers::{
-    draw_editor_frame, editor_context, run_frame, test_state, text_shapes,
+    draw_editor_frame, editor_context, flatten_shapes, run_frame, test_state, text_shapes,
 };
 
 #[test]
@@ -192,6 +192,45 @@ fn test_grown_text_preview_is_not_clipped_at_the_right_edge() {
         text.pos.x + text.galley.size().x <= image_right + 1.0,
         "the grown preview text ends at {}, past the image right edge {image_right}",
         text.pos.x + text.galley.size().x
+    );
+}
+
+#[test]
+fn test_composite_from_another_canvas_size_falls_back_to_the_layers() {
+    let ctx = editor_context();
+    let mut state = test_state(100, 80);
+    let layer = state.document.layers()[0].id;
+    let composite = egui::TextureId::Managed(1_001);
+    let layer_texture = egui::TextureId::Managed(1_002);
+    let textures = EditorTextures {
+        composite: Some(CompositeTexture {
+            id: composite,
+            canvas_size: [90, 80],
+        }),
+        layers: std::collections::HashMap::from([(layer, layer_texture)]),
+        placeholder: egui::TextureId::Managed(1_003),
+    };
+
+    let shapes = crate::test_support::frame_shapes(&ctx, Vec::new(), |ctx| {
+        let _ = draw_editor_ui(ctx, &mut state, &textures, 2.0, UploadDestination::Sftp);
+    });
+    let mut flat = Vec::new();
+    flatten_shapes(&shapes, &mut flat);
+    let painted: Vec<egui::TextureId> = flat
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Mesh(mesh) => Some(mesh.texture_id),
+            _ => None,
+        })
+        .collect();
+
+    assert!(
+        !painted.contains(&composite),
+        "an old composite is not stretched over a new canvas"
+    );
+    assert!(
+        painted.contains(&layer_texture),
+        "the live layer textures stand in for it"
     );
 }
 

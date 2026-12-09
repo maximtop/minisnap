@@ -13,7 +13,7 @@ use super::input::{
     release_command_keys_on_focus_loss, restore_held_events, settle_queue_on_focus_loss,
     split_pointer_reset_frame,
 };
-use super::texture::{DocumentTextureState, sync_document_texture};
+use super::texture::{DocumentTextureState, SYNC_TEXTURE_PIXELS, sync_document_texture};
 use super::windows::{editor_frame, records_current_frame};
 use super::{ManagedWindow, WindowContent, WindowHost};
 use crate::clip_state::ClipAction;
@@ -593,9 +593,12 @@ impl WindowHost {
         } = managed;
 
         let mut action = WindowRedrawAction::None;
+        let mut sync_budget = SYNC_TEXTURE_PIXELS;
         let full_output = egui_ctx.run(raw_input, |ctx| {
             let textures = match &mut *content {
-                WindowContent::Editor(state) => sync_document_texture(ctx, state, document_texture),
+                WindowContent::Editor(state) => {
+                    sync_document_texture(ctx, state, document_texture, &mut sync_budget)
+                }
                 // Preferences, the host key prompt, and onboarding draw no
                 // document; their branches never sample the texture ids.
                 WindowContent::Preferences(_)
@@ -617,13 +620,11 @@ impl WindowHost {
                 &thumbnails,
             );
             if let WindowContent::Editor(state) = &mut *content {
-                let after = sync_document_texture(ctx, state, document_texture);
+                let after = sync_document_texture(ctx, state, document_texture, &mut sync_budget);
                 if after != textures {
-                    tracing::warn!(
-                        after = ?after,
-                        painted = ?textures,
-                        "the document texture ids changed after the frame drew"
-                    );
+                    // An edit during the frame changes the textures the window
+                    // paints next, so the frame has to draw again.
+                    ctx.request_repaint();
                 }
             }
         });

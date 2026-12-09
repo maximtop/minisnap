@@ -38,6 +38,18 @@ impl TextureSource {
     }
 }
 
+/// Baked composite frame and the canvas size its pixels were composed for.
+///
+/// The canvas checks the size at paint time, because an edit during the frame
+/// can change the canvas after the texture was synced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompositeTexture {
+    /// GPU texture of the baked frame.
+    pub id: egui::TextureId,
+    /// Document canvas size the frame was composed at.
+    pub canvas_size: [u32; 2],
+}
+
 /// GPU textures one editor frame paints with.
 ///
 /// `composite` is the baked frame for a document with pixel effects or frozen
@@ -46,7 +58,7 @@ impl TextureSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorTextures {
     /// Baked composition, when the document has pixel effects or frozen ink.
-    pub composite: Option<egui::TextureId>,
+    pub composite: Option<CompositeTexture>,
     /// One texture per image layer, keyed by the layer identity.
     pub layers: HashMap<LayerId, egui::TextureId>,
     /// Transparent 1x1 texture shown while a layer or the composition converts.

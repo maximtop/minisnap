@@ -6,7 +6,9 @@ use minisnap_core::document::{ImageDocument, LayerId, effect_ordinal};
 use winit::window::WindowId;
 
 use super::{WindowContent, WindowHost};
-use crate::document_texture::{EditorTextures, TextureJobId, TextureSource, document_color_image};
+use crate::document_texture::{
+    CompositeTexture, EditorTextures, TextureJobId, TextureSource, document_color_image,
+};
 use crate::editor_state::{EditorState, TextureKey};
 
 /// Name of the texture that holds the document pixels of an editor window.
@@ -22,14 +24,13 @@ const MIN_TEXTURE_SIDE: u32 = 1;
 /// composition has a texture.
 const PLACEHOLDER_TEXTURE_SIDE: usize = 1;
 
-/// Largest layer or document, in pixels, whose texture is converted in the
-/// frame that needs it, and only when the whole image also fits the device
-/// texture limit.
+/// Largest total pixel count one redraw converts on this thread; the rest go
+/// to worker threads.
 ///
-/// A conversion costs about 0.8 ns per pixel, so 8 MP costs about 6.4 ms. A
-/// larger layer, or one whose downscaled preview is needed, is converted on a
-/// worker thread instead.
-const SYNC_TEXTURE_PIXELS: u64 = 8_000_000;
+/// The budget is shared by every layer of the frame. A conversion costs about
+/// 0.8 ns per pixel, so 8 MP costs about 6.4 ms. A layer whose downscaled
+/// preview is needed always goes to a worker.
+pub(super) const SYNC_TEXTURE_PIXELS: u64 = 8_000_000;
 
 /// Texture identity, preview size, and device limit a worker converts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,11 +61,12 @@ enum DocumentTexture {
     /// No composite texture has been uploaded yet.
     #[default]
     Missing,
-    /// The uploaded committed composite and the [`TextureKey`] it was built
-    /// from.
+    /// The uploaded committed composite, the [`TextureKey`] it was built
+    /// from, and the canvas size it holds.
     Uploaded {
         handle: egui::TextureHandle,
         key: TextureKey,
+        canvas_size: [u32; 2],
     },
 }
 
@@ -115,8 +117,9 @@ pub(super) struct DocumentTextureState {
     layers: HashMap<LayerId, LayerTextureState>,
     /// Neutral 1x1 texture shown while a layer has no handle yet.
     placeholder: Option<egui::TextureHandle>,
-    /// At most one temporary handle for the key a live effect drag omits.
-    omission: Option<(TextureKey, egui::TextureHandle)>,
+    /// At most one temporary handle for the key a live effect drag omits, with
+    /// the canvas size it holds.
+    omission: Option<(TextureKey, egui::TextureHandle, [u32; 2])>,
     /// Conversion job for the composite pixels.
     job: TextureJob,
     /// Composite conversion a redraw requested, waiting for the app loop.
@@ -126,28 +129,34 @@ pub(super) struct DocumentTextureState {
 }
 
 impl DocumentTextureState {
-    /// Handle already built for `key`, committed or temporary.
-    fn handle_for(&self, key: TextureKey) -> Option<egui::TextureId> {
+    /// Handle and canvas size already built for `key`, committed or temporary.
+    fn handle_for(&self, key: TextureKey) -> Option<(egui::TextureId, [u32; 2])> {
         if key.omitted_effect.is_some() {
             return self
                 .omission
                 .as_ref()
-                .filter(|(omitted, _)| *omitted == key)
-                .map(|(_, handle)| handle.id());
+                .filter(|(omitted, ..)| *omitted == key)
+                .map(|(_, handle, canvas_size)| (handle.id(), *canvas_size));
         }
         match &self.texture {
             DocumentTexture::Uploaded {
                 handle,
                 key: uploaded,
-            } if *uploaded == key => Some(handle.id()),
+                canvas_size,
+            } if *uploaded == key => Some((handle.id(), *canvas_size)),
             DocumentTexture::Missing | DocumentTexture::Uploaded { .. } => None,
         }
     }
 
-    /// Committed composite handle, which may show an older revision.
-    fn committed_id(&self) -> Option<egui::TextureId> {
+    /// Committed composite handle and its canvas size, which may show an older
+    /// revision.
+    fn committed(&self) -> Option<(egui::TextureId, [u32; 2])> {
         match &self.texture {
-            DocumentTexture::Uploaded { handle, .. } => Some(handle.id()),
+            DocumentTexture::Uploaded {
+                handle,
+                canvas_size,
+                ..
+            } => Some((handle.id(), *canvas_size)),
             DocumentTexture::Missing => None,
         }
     }
@@ -223,6 +232,19 @@ impl DocumentTextureState {
         }
     }
 
+    /// Drop the committed composite and the omission handle once the document
+    /// no longer needs a composite texture.
+    ///
+    /// Ready pixels are discarded with them. A conversion still running stays
+    /// tracked until its reply arrives, so it is not started twice.
+    fn release_composite(&mut self) {
+        self.texture = DocumentTexture::Missing;
+        self.omission = None;
+        if matches!(self.job, TextureJob::Ready { .. }) {
+            self.job = TextureJob::Idle;
+        }
+    }
+
     /// Drop layer textures that neither the document nor its history reaches.
     fn retain_layers(&mut self, referenced: &std::collections::HashSet<LayerId>) {
         self.layers.retain(|id, _| referenced.contains(id));
@@ -282,7 +304,7 @@ impl DocumentTextureState {
         state: &EditorState,
         max_side: u32,
     ) -> Option<TextureConversion> {
-        if !state.needs_composite_texture() || state.is_live_layer_drag() {
+        if !state.needs_composite_texture() || state.is_layer_drag_travelled() {
             return None;
         }
         let key = state.texture_key();
@@ -408,16 +430,17 @@ fn placeholder_texture_id(
     id
 }
 
-/// Upload converted composite pixels into the handle for `key` and record the
-/// key.
+/// Upload converted composite pixels into the handle for `key`, record the
+/// key and the canvas size they were composed at.
 fn upload_document_image(
     ctx: &egui::Context,
     texture: &mut DocumentTextureState,
     key: TextureKey,
+    canvas_size: [u32; 2],
     color_image: egui::ColorImage,
 ) -> egui::TextureId {
     let existing = if key.omitted_effect.is_some() {
-        texture.omission.take().map(|(_, handle)| handle)
+        texture.omission.take().map(|(_, handle, _)| handle)
     } else {
         match std::mem::replace(&mut texture.texture, DocumentTexture::Missing) {
             DocumentTexture::Uploaded { handle, .. } => Some(handle),
@@ -438,12 +461,16 @@ fn upload_document_image(
     };
     let id = handle.id();
     if key.omitted_effect.is_some() {
-        texture.omission = Some((key, handle));
+        texture.omission = Some((key, handle, canvas_size));
     } else {
         // The committed raster carries every effect, so the omission handle has
         // no use left and its texels can be freed.
         texture.omission = None;
-        texture.texture = DocumentTexture::Uploaded { handle, key };
+        texture.texture = DocumentTexture::Uploaded {
+            handle,
+            key,
+            canvas_size,
+        };
     }
     id
 }
@@ -472,15 +499,16 @@ fn upload_layer_image(
 
 /// Upload layers and the composite the frame paints, and return their ids.
 ///
-/// Every visible layer gets its own texture, uploaded in-frame once its pixels
-/// fit the device limit and the sync budget, or on a worker otherwise. A
-/// document with pixel effects or frozen ink instead needs one baked composite
-/// texture; while a layer drag runs the composite is withheld so the canvas
-/// falls back to the layer textures.
+/// Every visible layer gets its own texture, uploaded in-frame while the
+/// redraw's shared [`SYNC_TEXTURE_PIXELS`] budget lasts, or on a worker
+/// otherwise. A document with pixel effects or frozen ink instead needs one
+/// baked composite texture; while a layer drag has travelled the composite is
+/// withheld so the canvas falls back to the layer textures.
 pub(super) fn sync_document_texture(
     ctx: &egui::Context,
     state: &mut EditorState,
     texture: &mut DocumentTextureState,
+    sync_budget: &mut u64,
 ) -> EditorTextures {
     let max_side = ctx.input(|input| input.max_texture_side as u32);
     texture.retain_layers(&state.document.referenced_layer_ids());
@@ -491,25 +519,13 @@ pub(super) fn sync_document_texture(
             continue;
         }
         let id = layer.id;
-        texture.layers.entry(id).or_default();
+        let entry = texture.layers.entry(id).or_default();
 
-        let ready = texture
-            .layers
-            .get_mut(&id)
-            .and_then(|entry| entry.ready.take());
-        if let Some(color_image) = ready {
-            upload_layer_image(
-                ctx,
-                texture.layers.get_mut(&id).expect("the layer entry exists"),
-                color_image,
-            );
+        if let Some(color_image) = entry.ready.take() {
+            upload_layer_image(ctx, entry, color_image);
         }
 
-        if let Some(texture_id) = texture
-            .layers
-            .get(&id)
-            .and_then(|entry| entry.handle.as_ref().map(egui::TextureHandle::id))
-        {
+        if let Some(texture_id) = entry.handle.as_ref().map(egui::TextureHandle::id) {
             layers.insert(id, texture_id);
             continue;
         }
@@ -517,58 +533,58 @@ pub(super) fn sync_document_texture(
         let original = [layer.pixels.width(), layer.pixels.height()];
         let preview = texture_size_within_limit(original, max_side);
         let pixels = u64::from(original[0]) * u64::from(original[1]);
-        if preview == original && pixels <= SYNC_TEXTURE_PIXELS {
+        let mut request_layer = false;
+        if preview == original && pixels <= *sync_budget {
+            *sync_budget -= pixels;
             let color_image = document_color_image(&layer.pixels, preview, max_side);
-            let texture_id = upload_layer_image(
-                ctx,
-                texture.layers.get_mut(&id).expect("the layer entry exists"),
-                color_image,
-            );
+            let texture_id = upload_layer_image(ctx, entry, color_image);
             layers.insert(id, texture_id);
-        } else {
-            let queue = {
-                let entry = texture.layers.get_mut(&id).expect("the layer entry exists");
-                if !entry.queued && matches!(entry.job, LayerTextureJob::Idle) {
-                    entry.queued = true;
-                    true
-                } else {
-                    false
-                }
-            };
-            if queue {
-                texture.requested_layers.push(LayerTextureConversion {
-                    layer_id: id,
-                    preview,
-                    max_side,
-                });
-            }
+        } else if !entry.queued && matches!(entry.job, LayerTextureJob::Idle) {
+            entry.queued = true;
+            request_layer = true;
+        }
+        if request_layer {
+            texture.requested_layers.push(LayerTextureConversion {
+                layer_id: id,
+                preview,
+                max_side,
+            });
         }
     }
 
     let key = state.texture_key();
     let mut composite = None;
-    if state.needs_composite_texture() && !state.is_live_layer_drag() {
+    if !state.needs_composite_texture() {
+        texture.release_composite();
+    } else if !state.is_layer_drag_travelled() {
+        let canvas_size = [state.document.width(), state.document.height()];
         if let Some(color_image) = texture.take_ready(key) {
-            composite = Some(upload_document_image(ctx, texture, key, color_image));
+            composite = Some(CompositeTexture {
+                id: upload_document_image(ctx, texture, key, canvas_size, color_image),
+                canvas_size,
+            });
             if key.omitted_effect.is_none() {
                 state.clear_pending_effect();
             }
-        } else if let Some(id) = texture.handle_for(key) {
-            composite = Some(id);
+        } else if let Some((id, canvas_size)) = texture.handle_for(key) {
+            composite = Some(CompositeTexture { id, canvas_size });
         } else if let Some(effect) = state.pending_effect()
-            && let Some((omitted, handle)) = &texture.omission
+            && let Some((omitted, handle, canvas_size)) = &texture.omission
             && omitted.omitted_effect == Some(effect)
             && Some(omitted.revision) == state.pending_effect_revision()
         {
-            composite = Some(handle.id());
+            composite = Some(CompositeTexture {
+                id: handle.id(),
+                canvas_size: *canvas_size,
+            });
         } else if source_is_plain(state, key) {
             // Omitting the only effect leaves the plain layers. Paint their
             // cached GPU textures instead of resampling them on this thread.
             composite = None;
-        } else if let Some(id) = texture.committed_id() {
+        } else if let Some((id, canvas_size)) = texture.committed() {
             // Keep the last baked frame while a reorder or visibility change
             // rebuilds it, so a blur never flashes into raw layers.
-            composite = Some(id);
+            composite = Some(CompositeTexture { id, canvas_size });
         }
     }
 

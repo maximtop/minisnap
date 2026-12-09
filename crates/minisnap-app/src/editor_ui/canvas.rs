@@ -173,6 +173,10 @@ pub(super) fn draw_canvas(
 }
 
 /// Paint the composite frame or, without one, the visible layer textures.
+///
+/// A composite built for another canvas size is skipped, because the layer
+/// edit that changed the size may land in this frame after the texture sync.
+/// A layer drag that has travelled paints the live layers too.
 fn paint_document_pixels(
     painter: &egui::Painter,
     state: &EditorState,
@@ -181,8 +185,12 @@ fn paint_document_pixels(
     image_rect: Rect,
     uv: Rect,
 ) {
-    if let Some(composite) = textures.composite {
-        painter.image(composite, image_rect, uv, Color32::WHITE);
+    let canvas_size = [state.document.width(), state.document.height()];
+    if let Some(composite) = textures.composite
+        && !state.is_layer_drag_travelled()
+        && composite.canvas_size == canvas_size
+    {
+        painter.image(composite.id, image_rect, uv, Color32::WHITE);
         return;
     }
 

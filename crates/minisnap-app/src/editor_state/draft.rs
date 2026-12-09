@@ -365,8 +365,6 @@ pub(crate) struct AnnotationPress {
 pub(crate) struct LayerPress {
     /// The press position in screen points.
     pub(crate) screen: [f32; 2],
-    /// Whether the pointer has moved past the click distance.
-    pub(crate) travelled: bool,
 }
 
 /// Anchor of an inline label selection drag.
@@ -518,25 +516,10 @@ impl CanvasGestures {
 
     /// Arm an image layer drag at the given screen position.
     pub(crate) fn set_layer_press(&mut self, screen: [f32; 2]) {
-        self.layer_press = Some(LayerPress {
-            screen,
-            travelled: false,
-        });
+        self.layer_press = Some(LayerPress { screen });
     }
 
-    /// Record the first crossing of the click distance for an armed layer press.
-    pub(crate) fn mark_layer_travelled(&mut self, crossed: bool) -> bool {
-        if let Some(press) = &mut self.layer_press
-            && crossed
-            && !press.travelled
-        {
-            press.travelled = true;
-            return true;
-        }
-        false
-    }
-
-    /// Forget the layer press and its travel state.
+    /// Forget the layer press.
     pub(crate) fn clear_layer_press(&mut self) {
         self.layer_press = None;
     }
