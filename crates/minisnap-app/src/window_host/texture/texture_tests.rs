@@ -465,6 +465,49 @@ fn test_plain_document_releases_the_composite_and_drops_the_late_effect_reply() 
 }
 
 #[test]
+fn test_plain_document_keeps_the_composite_until_its_layers_can_draw() {
+    let ctx = egui::Context::default();
+    let mut state = editor_state(100, 80);
+    assert!(state.commit_annotation(Annotation::Blur {
+        rect: rect([10.0, 10.0], [50.0, 50.0]),
+        strength: 4.0,
+    }));
+    let mut texture = DocumentTextureState::default();
+    let effect_key = state.texture_key();
+    let job = texture.start_job(effect_key);
+    assert_eq!(
+        texture.apply_result(job, effect_key, effect_key, test_color_image()),
+        TextureApply::Applied
+    );
+    // No in-frame budget: the layer texture has to come from a worker.
+    let mut no_budget = 0;
+    let (blurred, _) = crate::test_support::frame_output(&ctx, 2048, |ctx| {
+        sync_document_texture(ctx, &mut state, &mut texture, &mut no_budget)
+    });
+    let composite = blurred.composite.expect("the baked frame is painted");
+
+    assert!(state.undo(), "the blur is removed");
+    let (waiting, _) = crate::test_support::frame_output(&ctx, 2048, |ctx| {
+        sync_document_texture(ctx, &mut state, &mut texture, &mut no_budget)
+    });
+    assert!(
+        waiting.layers.is_empty(),
+        "the layer texture is still converting"
+    );
+    assert_eq!(
+        waiting.composite,
+        Some(composite),
+        "the last baked frame stays until the layer can draw"
+    );
+
+    let (ready, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert!(
+        ready.composite.is_none() && texture.committed().is_none(),
+        "the composite is released once the layer texture exists"
+    );
+}
+
+#[test]
 fn test_layer_texture_conversions_share_one_frame_budget() {
     let ctx = egui::Context::default();
     let mut state = editor_state(40, 30);
@@ -754,6 +797,10 @@ fn test_hidden_layers_get_a_panel_thumbnail_when_the_panel_is_open() {
     assert!(
         width <= pixels.width() && height <= pixels.height(),
         "the thumbnail never upscales the layer"
+    );
+    assert!(
+        width.max(height) <= super::layers::LAYER_THUMBNAIL_SIDE,
+        "the thumbnail stays within the panel thumbnail bound"
     );
     assert_eq!(
         u64::from(width) * u64::from(pixels.height()),

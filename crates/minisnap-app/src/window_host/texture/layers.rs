@@ -22,7 +22,7 @@ const LAYER_TEXTURE_NAME: &str = "minisnap-layer";
 /// Longest side, in pixels, of a layer thumbnail the `Layers` panel shows.
 ///
 /// About twice the 28-point thumbnail, so it stays sharp on a Retina display.
-const LAYER_THUMBNAIL_SIDE: u32 = 56;
+pub(super) const LAYER_THUMBNAIL_SIDE: u32 = 56;
 
 /// Identity and target size of one layer texture conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

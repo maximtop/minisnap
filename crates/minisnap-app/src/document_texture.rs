@@ -50,6 +50,18 @@ pub struct CompositeTexture {
     pub canvas_size: [u32; 2],
 }
 
+/// Whether every visible layer that has an area has a texture in `textures`.
+///
+/// Until then a frame cannot be painted from the layer textures alone.
+pub fn layers_drawable(
+    layers: &[ImageLayer],
+    textures: &HashMap<LayerId, egui::TextureId>,
+) -> bool {
+    layers
+        .iter()
+        .all(|layer| !layer.visible || layer.rect.is_empty() || textures.contains_key(&layer.id))
+}
+
 /// GPU textures one editor frame paints with.
 ///
 /// `composite` is the baked frame for a document with pixel effects or frozen

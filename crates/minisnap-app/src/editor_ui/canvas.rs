@@ -4,7 +4,7 @@ use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use minisnap_core::document::{Annotation, AnnotationRect, ImageLayer};
 use minisnap_core::render::layer_pixel_coverage;
 
-use crate::document_texture::EditorTextures;
+use crate::document_texture::{EditorTextures, layers_drawable};
 use crate::editor_state::{EditorState, ViewportTransform, scroll_pan};
 
 use super::EditorAction;
@@ -189,9 +189,7 @@ fn paint_document_pixels(
     uv: Rect,
 ) {
     let canvas_size = [state.document.width(), state.document.height()];
-    let layers_drawable = state.document.layers().iter().all(|layer| {
-        !layer.visible || layer.rect.is_empty() || textures.layer_id(layer.id).is_some()
-    });
+    let layers_drawable = layers_drawable(state.document.layers(), &textures.layers);
     if let Some(composite) = textures.composite
         && !state.is_layer_drag_travelled()
         && (composite.canvas_size == canvas_size || !layers_drawable)

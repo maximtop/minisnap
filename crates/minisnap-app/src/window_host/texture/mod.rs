@@ -11,7 +11,9 @@ use layers::LayerTextureState;
 pub use layers::{LayerTextureConversion, LayerThumbnailConversion};
 
 use super::{WindowContent, WindowHost};
-use crate::document_texture::{CompositeTexture, EditorTextures, TextureJobId, TextureSource};
+use crate::document_texture::{
+    CompositeTexture, EditorTextures, TextureJobId, TextureSource, layers_drawable,
+};
 use crate::editor_state::{EditorState, TextureKey};
 
 /// Name of the texture that holds the document pixels of an editor window.
@@ -418,7 +420,14 @@ pub(super) fn sync_document_texture(
     let key = state.texture_key();
     let mut composite = None;
     if !state.needs_composite_texture() {
-        texture.release_composite();
+        if layers_drawable(state.document.layers(), &layers) {
+            texture.release_composite();
+        } else if let Some((id, canvas_size)) = texture.committed() {
+            // A crop that removes the last effect swaps in a layer a worker
+            // may still be converting. Keep the last baked frame until every
+            // visible layer can draw, so the canvas never flashes empty.
+            composite = Some(CompositeTexture { id, canvas_size });
+        }
     } else if !state.is_layer_drag_travelled() {
         let canvas_size = [state.document.width(), state.document.height()];
         if let Some(color_image) = texture.take_ready(key) {
