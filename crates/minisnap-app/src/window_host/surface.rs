@@ -228,6 +228,16 @@ fn transparent_alpha_mode(
     }
 }
 
+/// Release the GPU textures egui finished with this frame.
+///
+/// The failed surface acquisition path frees them too, so a redraw that drops a
+/// composite never leaks it when the surface cannot present.
+fn free_textures(renderer: &mut egui_wgpu::Renderer, textures: &[egui::TextureId]) {
+    for id in textures {
+        renderer.free_texture(id);
+    }
+}
+
 pub(super) fn draw_content(
     ctx: &egui::Context,
     content: &mut WindowContent,
@@ -686,12 +696,18 @@ impl WindowHost {
             Ok(frame) => frame,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 managed.surface.configure(&gpu.device, &managed.config);
-                managed
-                    .surface
-                    .get_current_texture()
-                    .map_err(|err| err.to_string())?
+                match managed.surface.get_current_texture() {
+                    Ok(frame) => frame,
+                    Err(err) => {
+                        free_textures(&mut managed.renderer, &full_output.textures_delta.free);
+                        return Err(err.to_string());
+                    }
+                }
             }
-            Err(err) => return Err(err.to_string()),
+            Err(err) => {
+                free_textures(&mut managed.renderer, &full_output.textures_delta.free);
+                return Err(err.to_string());
+            }
         };
         let view = frame
             .texture
@@ -760,9 +776,7 @@ impl WindowHost {
         );
         frame.present();
 
-        for id in &full_output.textures_delta.free {
-            managed.renderer.free_texture(id);
-        }
+        free_textures(&mut managed.renderer, &full_output.textures_delta.free);
 
         match full_output
             .viewport_output

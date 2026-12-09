@@ -79,7 +79,8 @@ enum TextureJob {
 pub(super) struct DocumentTextureState {
     /// Committed composite texture, painted while a layer drag runs without one.
     texture: DocumentTexture,
-    /// One texture per image layer, retained while history can still reach it.
+    /// Source and preview textures of every image layer, retained while history
+    /// can still reach the layer.
     layers: HashMap<LayerId, LayerTextureState>,
     /// One small panel thumbnail per image layer, retained with the layer.
     thumbnails: HashMap<LayerId, LayerTextureState>,

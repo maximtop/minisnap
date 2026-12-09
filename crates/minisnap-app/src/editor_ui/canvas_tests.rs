@@ -236,6 +236,45 @@ fn test_composite_from_another_canvas_size_falls_back_to_the_layers() {
 }
 
 #[test]
+fn test_old_composite_stays_until_every_visible_layer_has_a_texture() {
+    let ctx = editor_context();
+    let mut state = test_state(100, 80);
+    let composite = egui::TextureId::Managed(1_001);
+    let placeholder = egui::TextureId::Managed(1_003);
+    let textures = EditorTextures {
+        composite: Some(CompositeTexture {
+            id: composite,
+            canvas_size: [90, 80],
+        }),
+        layers: std::collections::HashMap::new(),
+        thumbnails: std::collections::HashMap::new(),
+        placeholder,
+    };
+
+    let shapes = crate::test_support::frame_shapes(&ctx, Vec::new(), |ctx| {
+        let _ = draw_editor_ui(ctx, &mut state, &textures, 2.0, UploadDestination::Sftp);
+    });
+    let mut flat = Vec::new();
+    flatten_shapes(&shapes, &mut flat);
+    let painted: Vec<egui::TextureId> = flat
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Mesh(mesh) => Some(mesh.texture_id),
+            _ => None,
+        })
+        .collect();
+
+    assert!(
+        painted.contains(&composite),
+        "the old composite stands in while a layer has no texture"
+    );
+    assert!(
+        !painted.contains(&placeholder),
+        "the canvas does not flash transparent layer pixels over it"
+    );
+}
+
+#[test]
 fn test_plain_scroll_over_the_canvas_does_not_zoom() {
     let ctx = editor_context();
     let mut state = test_state(400, 300);

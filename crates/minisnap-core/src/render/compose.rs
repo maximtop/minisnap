@@ -38,8 +38,9 @@ pub(crate) fn layer_fills_canvas(layer: &ImageLayer, canvas_size: [u32; 2]) -> b
 ///
 /// A pixel is covered when its centre lies inside the layer rectangle, the same
 /// half-open rule the preview and the pixel effects use. Rounding the origin and
-/// the width separately would drop or shift layers thinner than one pixel.
-fn layer_pixel_coverage(rect: AnnotationRect) -> Option<(i64, i64, u32, u32)> {
+/// the width separately would drop or shift layers thinner than one pixel. The
+/// editor sizes and places a committed layer preview by this coverage.
+pub fn layer_pixel_coverage(rect: AnnotationRect) -> Option<(i64, i64, u32, u32)> {
     let start_x = crate::effects::pixel_centre_edge(rect.min[0]);
     let start_y = crate::effects::pixel_centre_edge(rect.min[1]);
     let end_x = crate::effects::pixel_centre_edge(rect.max[0]);

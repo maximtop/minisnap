@@ -182,6 +182,21 @@ impl EditorState {
         )
     }
 
+    /// Whether a live drag has moved this layer past egui's click distance.
+    ///
+    /// A transformed layer paints its device-capped source texture over the
+    /// fractional rectangle until the drag commits.
+    pub fn is_layer_transforming(&self, id: LayerId) -> bool {
+        matches!(
+            &self.active_draft,
+            Some(ActiveDraft::LayerDrag {
+                id: drag_id,
+                travelled: true,
+                ..
+            }) if *drag_id == id
+        )
+    }
+
     /// Rectangle a layer paints at, including a live drag preview.
     pub fn displayed_layer_rect(&self, id: LayerId) -> Option<AnnotationRect> {
         if let Some(ActiveDraft::LayerDrag {

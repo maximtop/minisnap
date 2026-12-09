@@ -1,7 +1,8 @@
 use std::time::Instant;
 
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
-use minisnap_core::document::Annotation;
+use minisnap_core::document::{Annotation, AnnotationRect, ImageLayer};
+use minisnap_core::render::layer_pixel_coverage;
 
 use crate::document_texture::EditorTextures;
 use crate::editor_state::{EditorState, ViewportTransform, scroll_pan};
@@ -176,6 +177,8 @@ pub(super) fn draw_canvas(
 ///
 /// A composite built for another canvas size is skipped, because the layer
 /// edit that changed the size may land in this frame after the texture sync.
+/// It keeps painting only while some visible layer has no texture yet; a new
+/// composite or the layer textures replace it as soon as either is drawable.
 /// A layer drag that has travelled paints the live layers too.
 fn paint_document_pixels(
     painter: &egui::Painter,
@@ -186,9 +189,12 @@ fn paint_document_pixels(
     uv: Rect,
 ) {
     let canvas_size = [state.document.width(), state.document.height()];
+    let layers_drawable = state.document.layers().iter().all(|layer| {
+        !layer.visible || layer.rect.is_empty() || textures.layer_id(layer.id).is_some()
+    });
     if let Some(composite) = textures.composite
         && !state.is_layer_drag_travelled()
-        && composite.canvas_size == canvas_size
+        && (composite.canvas_size == canvas_size || !layers_drawable)
     {
         painter.image(composite.id, image_rect, uv, Color32::WHITE);
         return;
@@ -198,7 +204,7 @@ fn paint_document_pixels(
         if !layer.visible {
             continue;
         }
-        let Some(rect) = state.displayed_layer_rect(layer.id) else {
+        let Some(rect) = layer_paint_rect(state, layer) else {
             continue;
         };
         if rect.is_empty() {
@@ -220,6 +226,25 @@ fn paint_document_pixels(
             }
         }
     }
+}
+
+/// Image rectangle one layer paints over.
+///
+/// A live transform keeps the fractional rectangle, so the dragged edge follows
+/// the pointer. The committed raster instead covers the integer pixels export
+/// composites, which is also the raster size the preview was built at.
+fn layer_paint_rect(state: &EditorState, layer: &ImageLayer) -> Option<AnnotationRect> {
+    if state.is_layer_transforming(layer.id) {
+        return state.displayed_layer_rect(layer.id);
+    }
+    let (x, y, width, height) = layer_pixel_coverage(layer.rect)?;
+    Some(AnnotationRect {
+        min: [x as f32, y as f32],
+        max: [
+            (x + i64::from(width)) as f32,
+            (y + i64::from(height)) as f32,
+        ],
+    })
 }
 
 fn paint_document(painter: &egui::Painter, state: &EditorState, transform: &ViewportTransform) {

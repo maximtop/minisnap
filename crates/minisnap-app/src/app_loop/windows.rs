@@ -272,7 +272,7 @@ impl AppState {
             conversion.layer_id,
             job_id,
             pixels,
-            conversion.preview,
+            conversion.size,
             self.proxy.clone(),
         ) {
             tracing::warn!(

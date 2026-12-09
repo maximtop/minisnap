@@ -411,7 +411,7 @@ fn test_composite_texture_falls_back_to_live_layers_during_layer_drag() {
 }
 
 #[test]
-fn test_plain_document_releases_the_composite_and_keeps_a_running_job() {
+fn test_plain_document_releases_the_composite_and_drops_the_late_effect_reply() {
     let ctx = egui::Context::default();
     let mut state = editor_state(100, 80);
     assert!(state.commit_annotation(Annotation::Blur {
@@ -419,18 +419,22 @@ fn test_plain_document_releases_the_composite_and_keeps_a_running_job() {
         strength: 4.0,
     }));
     let mut texture = DocumentTextureState::default();
-    let texture_key = state.texture_key();
-    let job = texture.start_job(texture_key);
-    texture.apply_result(job, texture_key, texture_key, test_color_image());
+    let effect_key = state.texture_key();
+    let job = texture.start_job(effect_key);
+    assert_eq!(
+        texture.apply_result(job, effect_key, effect_key, test_color_image()),
+        TextureApply::Applied
+    );
     let (composite_frame, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
     assert!(
         composite_frame.composite.is_some(),
         "the baked frame is painted while the blur exists"
     );
 
+    // The effect job is still running when the blur goes away.
+    let job = texture.start_job(effect_key);
     assert!(state.undo(), "the blur is removed");
-    let texture_key = state.texture_key();
-    let job = texture.start_job(texture_key);
+    let plain_key = state.texture_key();
     let (plain, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
     assert!(
         plain.composite.is_none(),
@@ -448,10 +452,16 @@ fn test_plain_document_releases_the_composite_and_keeps_a_running_job() {
         texture.is_converting(),
         "a running conversion stays tracked until its reply arrives"
     );
-    assert!(matches!(
-        texture.apply_result(job, texture_key, texture_key, test_color_image()),
-        TextureApply::Applied
-    ));
+    assert_eq!(
+        texture.apply_result(job, effect_key, plain_key, test_color_image()),
+        TextureApply::Restarted,
+        "the old effect key is no longer the raster the window shows"
+    );
+    let (after, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert!(
+        after.composite.is_none(),
+        "the late effect reply leaves no composite behind"
+    );
 }
 
 #[test]
@@ -500,7 +510,7 @@ fn test_oversized_layer_uploads_via_background_worker() {
     let conversions = texture.take_layer_conversions();
     assert_eq!(conversions.len(), 1);
     assert_eq!(conversions[0].layer_id, id);
-    assert_eq!(conversions[0].preview, [1024, 1024]);
+    assert_eq!(conversions[0].size, [1024, 1024]);
 
     let job = texture.start_layer(id).expect("the layer job starts");
     let ready = egui::ColorImage::from_rgba_unmultiplied([1024, 1024], &[0; 1024 * 1024 * 4]);
@@ -537,7 +547,7 @@ fn test_scaled_layer_keeps_its_texture_and_converts_the_committed_raster_size() 
     assert!(uploaded_color_image(&output, first_texture).is_none());
     let conversions = texture.take_layer_conversions();
     assert_eq!(conversions.len(), 1);
-    assert_eq!(conversions[0].preview, [20, 15]);
+    assert_eq!(conversions[0].size, [20, 15]);
 
     let job = texture.start_layer(id).expect("the layer job starts");
     let ready = egui::ColorImage::from_rgba_unmultiplied([20, 15], &[0; 20 * 15 * 4]);
@@ -567,7 +577,7 @@ fn test_stale_ready_preview_does_not_replace_the_current_texture() {
         .expect("the layer shrinks");
     let _ = sync_frame(&ctx, 2048, &mut state, &mut texture);
     let conversions = texture.take_layer_conversions();
-    assert_eq!(conversions[0].preview, [20, 15]);
+    assert_eq!(conversions[0].size, [20, 15]);
     let job = texture.start_layer(id).expect("the job starts");
 
     assert!(state.undo(), "the resize is undone");
@@ -589,6 +599,95 @@ fn test_stale_ready_preview_does_not_replace_the_current_texture() {
     assert!(
         texture.take_layer_conversions().is_empty(),
         "the current texture needs no conversion"
+    );
+}
+
+#[test]
+fn test_undo_before_the_drain_requests_the_layer_texture_again() {
+    let ctx = egui::Context::default();
+    let mut state = editor_state(40, 30);
+    let top = add_layer(&mut state, rect([0.0, 0.0], [3000.0, 3000.0]));
+    let mut texture = DocumentTextureState::default();
+
+    let _ = sync_frame(&ctx, 1024, &mut state, &mut texture);
+    assert!(
+        state.undo(),
+        "the added layer is undone before its conversion drains"
+    );
+    let drained = texture.take_layer_conversions();
+    assert!(
+        drained.iter().any(|conversion| conversion.layer_id == top),
+        "the undo drained the queued request without starting it"
+    );
+
+    assert!(state.redo(), "the layer comes back");
+    let _ = sync_frame(&ctx, 1024, &mut state, &mut texture);
+    assert!(
+        texture
+            .take_layer_conversions()
+            .iter()
+            .any(|conversion| conversion.layer_id == top),
+        "the redone layer asks for its texture again"
+    );
+}
+
+#[test]
+fn test_scaled_layer_paints_the_matching_preview_and_falls_back_to_the_source() {
+    let ctx = egui::Context::default();
+    let mut state = editor_state(40, 30);
+    let id = state.document.layers()[0].id;
+    let mut texture = DocumentTextureState::default();
+
+    state
+        .document
+        .apply(EditCommand::TransformLayer {
+            id,
+            rect: rect([0.0, 0.0], [20.0, 15.0]),
+        })
+        .expect("the layer shrinks");
+    let (pending, output) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let source = layer_texture(&pending, id);
+    assert_eq!(
+        uploaded_color_image(&output, source)
+            .expect("the source texture uploads")
+            .size,
+        [40, 30],
+        "a pending preview paints the device-capped source texture"
+    );
+    let conversions = texture.take_layer_conversions();
+    assert_eq!(
+        conversions[0].size,
+        [20, 15],
+        "the scaled layer waits for its source before the preview"
+    );
+    let job = texture.start_layer(id).expect("the preview job starts");
+    let ready = egui::ColorImage::from_rgba_unmultiplied([20, 15], &[0; 20 * 15 * 4]);
+    assert!(texture.apply_layer(id, job, ready));
+    let (matched, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let preview = layer_texture(&matched, id);
+    assert_ne!(preview, source, "the matching preview gets its own texture");
+
+    state.begin_layer_drag(
+        id,
+        crate::editor_state::LayerGrip::Corner(crate::editor_state::Corner::BottomRight),
+        [20.0, 15.0],
+    );
+    state.mark_layer_drag_travelled();
+    state.update_layer_drag([40.0, 30.0]);
+    let (live, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert_eq!(
+        live.layer_id(id),
+        Some(source),
+        "a live transform paints the source texture"
+    );
+
+    state.cancel_layer_edit();
+    assert!(state.undo(), "the shrink is undone");
+    let (stale, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert_eq!(
+        stale.layer_id(id),
+        Some(source),
+        "a stale-size preview paints the source texture"
     );
 }
 
@@ -615,11 +714,16 @@ fn test_layer_preview_size_resamples_to_the_committed_raster_size() {
     );
 
     let placed = image_layer([10, 10], rect([0.0, 0.0], [10.2, 10.0]));
-    let moved = image_layer([10, 10], rect([0.4, 0.0], [10.6, 10.0]));
     assert_eq!(
         layer_preview_size(&placed, 2048),
+        [10, 10],
+        "the preview covers the integer pixels export composites"
+    );
+    let moved = image_layer([10, 10], rect([0.4, 0.0], [10.6, 10.0]));
+    assert_eq!(
         layer_preview_size(&moved, 2048),
-        "a move keeps the preview size, so it needs no conversion"
+        [11, 10],
+        "a fractional move can change the pixel coverage, so it rebuilds"
     );
 }
 
@@ -641,9 +745,19 @@ fn test_hidden_layers_get_a_panel_thumbnail_when_the_panel_is_open() {
         .iter()
         .find(|conversion| conversion.layer_id == base)
         .expect("a hidden layer still gets a thumbnail");
+    let [width, height] = hidden.size;
+    let pixels = &state
+        .document
+        .layer_by_id(base)
+        .expect("the hidden layer stays in the document")
+        .pixels;
+    assert!(
+        width <= pixels.width() && height <= pixels.height(),
+        "the thumbnail never upscales the layer"
+    );
     assert_eq!(
-        hidden.size,
-        [56, 28],
+        u64::from(width) * u64::from(pixels.height()),
+        u64::from(height) * u64::from(pixels.width()),
         "the thumbnail keeps the layer aspect"
     );
     assert!(
@@ -656,7 +770,10 @@ fn test_hidden_layers_get_a_panel_thumbnail_when_the_panel_is_open() {
     let job = texture
         .start_thumbnail(base)
         .expect("the thumbnail job starts");
-    let ready = egui::ColorImage::from_rgba_unmultiplied([56, 28], &[0; 56 * 28 * 4]);
+    let ready = egui::ColorImage::from_rgba_unmultiplied(
+        [width as usize, height as usize],
+        &vec![0; (width * height * 4) as usize],
+    );
     assert!(texture.apply_thumbnail(base, job, ready));
     let (textures, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
     assert!(
