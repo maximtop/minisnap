@@ -38,13 +38,11 @@ pub enum Icon {
     Layers,
     Eye,
     EyeOff,
-    ArrowUp,
-    ArrowDown,
 }
 
 impl Icon {
     /// Every icon the app embeds, in a fixed order.
-    pub const ALL: [Icon; 32] = [
+    pub const ALL: [Icon; 30] = [
         Icon::Select,
         Icon::Arrow,
         Icon::Rectangle,
@@ -75,8 +73,6 @@ impl Icon {
         Icon::Layers,
         Icon::Eye,
         Icon::EyeOff,
-        Icon::ArrowUp,
-        Icon::ArrowDown,
     ];
 
     /// The 40×40 alpha mask rendered from the icon's SVG.
@@ -112,8 +108,6 @@ impl Icon {
             Icon::Layers => include_bytes!("../../../assets/icons/layers.png"),
             Icon::Eye => include_bytes!("../../../assets/icons/eye.png"),
             Icon::EyeOff => include_bytes!("../../../assets/icons/eye-off.png"),
-            Icon::ArrowUp => include_bytes!("../../../assets/icons/arrow-up.png"),
-            Icon::ArrowDown => include_bytes!("../../../assets/icons/arrow-down.png"),
         }
     }
 }

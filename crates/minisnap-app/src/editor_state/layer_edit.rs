@@ -251,39 +251,16 @@ impl EditorState {
         Ok(())
     }
 
-    /// Move the selected layer one step toward the front of the stack.
-    pub fn move_selected_layer_up(&mut self) -> Result<(), DocumentError> {
-        let Some(id) = self.selected_layer_id() else {
-            return Ok(());
-        };
-        let Some(index) = self.document.layer_index(id) else {
-            return Ok(());
-        };
-        if index + 1 >= self.document.layers().len() {
+    /// Move one layer to `to_index` in the stack and select it.
+    ///
+    /// One call is one undoable edit; dropping a layer where it already is
+    /// still selects it but records no history.
+    pub fn reorder_layer(&mut self, id: LayerId, to_index: usize) -> Result<(), DocumentError> {
+        if self.document.layer_index(id).is_none() {
             return Ok(());
         }
-        self.apply_layer_edit(EditCommand::ReorderLayer {
-            id,
-            to_index: index + 1,
-        })?;
-        Ok(())
-    }
-
-    /// Move the selected layer one step toward the back of the stack.
-    pub fn move_selected_layer_down(&mut self) -> Result<(), DocumentError> {
-        let Some(id) = self.selected_layer_id() else {
-            return Ok(());
-        };
-        let Some(index) = self.document.layer_index(id) else {
-            return Ok(());
-        };
-        if index == 0 {
-            return Ok(());
-        }
-        self.apply_layer_edit(EditCommand::ReorderLayer {
-            id,
-            to_index: index - 1,
-        })?;
+        self.apply_layer_edit(EditCommand::ReorderLayer { id, to_index })?;
+        self.select_layer(id);
         Ok(())
     }
 

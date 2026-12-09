@@ -74,7 +74,8 @@ side. A clipboard without an image changes nothing and shows no notice.
 **Layers.** The `Layers` panel opens beside the canvas when a second layer
 arrives and stays hidden while the document has one layer. Click a row to
 select that layer and switch to Select (`V`). The eye button hides or shows a
-layer, `×` deletes it, and `↑` or `↓` moves the selected layer in the stack.
+layer, `×` deletes it, and dragging a row moves it in the stack. Right-click
+a row for Bring to Front, Bring Forward, Send Backward, and Send to Back.
 The last visible layer cannot be hidden or deleted. Press `L` or click
 **Layers** in the toolbar to collapse or reopen the panel.
 

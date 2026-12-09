@@ -95,6 +95,8 @@ pub fn draw_editor_ui(
     draw_action_bar(ctx, state, destination, &mut fit_requested, &mut action);
     if state.layers_panel_open && state.document.layers().len() >= 2 {
         layers::draw_layers_panel(ctx, state, textures);
+    } else {
+        layers::close_context_menu(ctx);
     }
     draw_resize_popover(
         ctx,

@@ -102,10 +102,8 @@ const SPLIT_ICON_SIZE: f32 = 16.0;
 #[cfg(feature = "gdrive")]
 const SPLIT_ICON_GAP: f32 = 8.0;
 /// Corner radius of one menu row.
-#[cfg(feature = "gdrive")]
 const MENU_ROW_RADIUS: u8 = 5;
 /// Padding before the check slot and after the label of a menu row.
-#[cfg(feature = "gdrive")]
 pub(crate) const MENU_ROW_PADDING: f32 = 9.0;
 /// Width reserved for the check icon at the start of a menu row.
 #[cfg(feature = "gdrive")]
@@ -641,6 +639,39 @@ pub fn checked_menu_row(ui: &mut egui::Ui, label: &str, checked: bool) -> egui::
 
     painter.text(
         egui::pos2(slot.right() + MENU_ROW_LABEL_GAP, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        egui::TextStyle::Button.resolve(ui.style()),
+        tokens.fg,
+    );
+    focus_ring(ui, &response, MENU_ROW_RADIUS);
+
+    response
+}
+
+/// Draw one selectable menu row with no check slot.
+///
+/// The label starts at the normal row padding, so a menu that never carries a
+/// check mark does not indent its labels.
+pub fn menu_row(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let tokens = theme::tokens(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), theme::CONTROL_HEIGHT),
+        Sense::click(),
+    );
+
+    let fill = if response.is_pointer_button_down_on() {
+        translucent(tokens.fg, theme::PRESSED_MIX)
+    } else if response.hovered() {
+        translucent(tokens.fg, theme::HOVER_MIX)
+    } else {
+        Color32::TRANSPARENT
+    };
+
+    let painter = ui.painter();
+    painter.rect_filled(rect, MENU_ROW_RADIUS, fill);
+    painter.text(
+        egui::pos2(rect.left() + MENU_ROW_PADDING, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         egui::TextStyle::Button.resolve(ui.style()),

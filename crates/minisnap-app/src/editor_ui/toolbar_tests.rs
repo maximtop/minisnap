@@ -512,8 +512,6 @@ const EDITOR_CONTROL_KEYS: &[&str] = &[
     "tool_select",
     "layers_toggle",
     "layers_close",
-    "layers_order_up",
-    "layers_order_down",
     "tool_arrow",
     "tool_rectangle",
     "tool_ellipse",

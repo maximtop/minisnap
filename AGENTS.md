@@ -408,7 +408,10 @@ minisnap is a long-lived menu bar process. Design for that:
 - `ImageDocument` is an ordered stack of `ImageLayer` items plus `canvas_size`,
   not a single base image. Layers share pixels through `Arc<RgbaImage>`, so
   moving, resizing, hiding, or reordering a layer changes only its `rect`,
-  visibility, or order. Every layer or annotation edit that changes the content
+  visibility, or order. The `Layers` panel reorders by dragging a row or by a
+  context-menu command; each applies one `EditCommand::ReorderLayer` and selects
+  the moved layer, and the transient drag stays inside `editor_ui/layers.rs`.
+  Every layer or annotation edit that changes the content
   bounds refits the canvas and reports a signed `offset` that `EditorState`
   applies to `pan`. Rendering is three tiers in strict order: visible layers
   bottom to top, `Blur` and `Spotlight`, then `frozen_ink` and vector ink.
