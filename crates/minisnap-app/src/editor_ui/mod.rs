@@ -4,9 +4,12 @@ mod fonts;
 mod footer;
 mod gestures;
 mod input;
+mod layers;
 mod overlay;
 mod paint;
+mod pointer;
 mod resize;
+mod select;
 mod shortcuts;
 mod status;
 mod text_edit;
@@ -24,7 +27,8 @@ use shortcuts::handle_shortcuts;
 use text_edit::{focused_text_field, inline_text_id, take_inline_enter_committed};
 use toolbar::draw_toolbar;
 
-use crate::editor_state::{ActiveDraft, EditorState};
+use crate::document_texture::EditorTextures;
+use crate::editor_state::{ActiveDraft, EditorState, MIN_LAYERS_FOR_PANEL};
 
 pub(crate) use fonts::configure_egui_fonts;
 pub(crate) use footer::FOOTER_SINGLE_ROW_WIDTH;
@@ -38,8 +42,18 @@ pub enum EditorAction {
     Save,
     Upload(UploadDestination),
     RetryUpload,
+    /// Read the clipboard and add a valid image as a new layer.
+    PasteFromClipboard,
     #[cfg(feature = "gdrive")]
     SelectUploadDestination(UploadDestination),
+}
+
+/// Whether an editor text field, not just any focused control, owns the keyboard.
+///
+/// `Context::wants_keyboard_input` is also true for a Tab-focused toolbar
+/// button, which must not block a clipboard paste into the canvas.
+pub(crate) fn editor_text_field_has_focus(ctx: &egui::Context) -> bool {
+    focused_text_field(ctx).is_some()
 }
 
 /// Per-context flag set when a text field owned the keyboard at the end of a frame.
@@ -51,7 +65,7 @@ fn text_field_owned_id() -> egui::Id {
 pub fn draw_editor_ui(
     ctx: &egui::Context,
     state: &mut EditorState,
-    texture_id: egui::TextureId,
+    textures: &EditorTextures,
     scale_factor: f32,
     destination: UploadDestination,
 ) -> EditorAction {
@@ -77,6 +91,11 @@ pub fn draw_editor_ui(
     let bar_bottom = egui::containers::panel::PanelState::load(ctx, egui::Id::new("toolbar"))
         .map_or_else(|| ctx.available_rect().top(), |panel| panel.rect.bottom());
     draw_action_bar(ctx, state, destination, &mut fit_requested, &mut action);
+    if state.layers_panel_open && state.document.layers().len() >= MIN_LAYERS_FOR_PANEL {
+        layers::draw_layers_panel(ctx, state, textures);
+    } else {
+        layers::close_context_menu(ctx);
+    }
     draw_resize_popover(
         ctx,
         state,
@@ -86,7 +105,7 @@ pub fn draw_editor_ui(
     draw_canvas(
         ctx,
         state,
-        texture_id,
+        textures,
         scale_factor,
         fit_requested,
         now,

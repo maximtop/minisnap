@@ -5,6 +5,7 @@ use minisnap_core::config::UploadDestination;
 use crate::editor_state::ToolKind;
 
 use super::test_helpers::{command_modifiers, key_event, run_frame, test_state};
+use crate::document_texture::EditorTextures;
 
 #[test]
 fn test_draw_editor_ui_renders_without_panic_and_handles_copy_and_save_shortcuts() {
@@ -49,7 +50,7 @@ fn test_editor_bars_fit_the_reserved_height() {
                     let _ = draw_editor_ui(
                         ctx,
                         &mut state,
-                        egui::TextureId::Managed(0),
+                        &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                         pixels_per_point,
                         destination,
                     );

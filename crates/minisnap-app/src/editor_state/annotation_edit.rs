@@ -10,7 +10,7 @@ use super::draft::{
     box_corner_grip, point_distance, snap_to_45, square_target,
 };
 use super::tools::TEXT_ROTATION_SNAP_DEGREES;
-use super::{EditorState, TEXT_ROTATION_HANDLE_OFFSET_POINTS};
+use super::{EditorState, SelectedItem, TEXT_ROTATION_HANDLE_OFFSET_POINTS};
 
 impl EditorState {
     /// Image-space position of a text label's rotation handle.
@@ -67,7 +67,7 @@ impl EditorState {
         tolerance: f32,
         points_per_pixel: f32,
     ) -> Option<(usize, Grip)> {
-        if let Some(index) = self.selection
+        if let Some(index) = self.selected_annotation_index()
             && let Some(annotation) = self.displayed_annotation(index)
             && let Some(grip) = Self::endpoint_grip(annotation, point, tolerance)
                 .or_else(|| {
@@ -81,7 +81,7 @@ impl EditorState {
         }
 
         let index = hit_test_annotations(&self.document.annotations, point, tolerance)?;
-        let annotation = if self.selection == Some(index) {
+        let annotation = if self.selected_annotation_index() == Some(index) {
             self.displayed_annotation(index)?
         } else {
             self.document.annotations.get(index)?
@@ -111,7 +111,7 @@ impl EditorState {
     ) -> Option<Grip> {
         match self.target_at(point, tolerance, points_per_pixel) {
             Some((index, grip)) => {
-                self.selection = Some(index);
+                self.selection = Some(SelectedItem::Annotation(index));
                 Some(grip)
             }
             None => {
@@ -123,7 +123,7 @@ impl EditorState {
 
     /// Arm a drag of the selected annotation from `anchor`.
     pub fn begin_annotation_drag(&mut self, grip: Grip, anchor: [f32; 2]) {
-        let Some(index) = self.selection else {
+        let Some(index) = self.selected_annotation_index() else {
             return;
         };
         let Some(original) = self.document.annotations.get(index).cloned() else {
@@ -191,7 +191,7 @@ impl EditorState {
             | Annotation::Spotlight { .. } => return false,
         };
         self.cancel_annotation_edit();
-        self.selection = Some(index);
+        self.selection = Some(SelectedItem::Annotation(index));
         self.active_draft = Some(ActiveDraft::Text(TextDraft {
             placement,
             content: content.clone(),
@@ -471,7 +471,11 @@ impl EditorState {
             Some(draft) if draft.is_shape_draft() => true,
             Some(ActiveDraft::Text(_)) => false,
             Some(ActiveDraft::Crop { drag, .. }) => drag.is_some(),
-            Some(ActiveDraft::AnnotationDrag { .. } | ActiveDraft::SizeEdit { .. }) => true,
+            Some(
+                ActiveDraft::AnnotationDrag { .. }
+                | ActiveDraft::SizeEdit { .. }
+                | ActiveDraft::LayerDrag { .. },
+            ) => true,
             Some(_) | None => false,
         }
     }
@@ -488,7 +492,11 @@ impl EditorState {
         match &self.active_draft {
             Some(ActiveDraft::Crop { drag: Some(_), .. }) => false,
             Some(draft) if draft.is_shape_draft() => true,
-            Some(ActiveDraft::AnnotationDrag { .. } | ActiveDraft::SizeEdit { .. }) => true,
+            Some(
+                ActiveDraft::AnnotationDrag { .. }
+                | ActiveDraft::SizeEdit { .. }
+                | ActiveDraft::LayerDrag { .. },
+            ) => true,
             _ => self.gestures.shape_press().is_some(),
         }
     }
@@ -520,10 +528,17 @@ impl EditorState {
         self.selection = None;
     }
 
-    /// Remove the selected annotation as one undoable command.
+    /// Remove the selected annotation or image layer as one undoable command.
     pub fn delete_selection(&mut self) -> Result<bool, DocumentError> {
-        let Some(index) = self.selection else {
+        let Some(selection) = self.selection else {
             return Ok(false);
+        };
+        let index = match selection {
+            SelectedItem::Annotation(index) => index,
+            SelectedItem::Layer(id) => {
+                self.remove_layer(id)?;
+                return Ok(true);
+            }
         };
         let removed_effect = self
             .document
@@ -574,9 +589,11 @@ impl EditorState {
             Some(ActiveDraft::Text(TextDraft {
                 editing: Some(edit),
                 ..
-            })) if self.selection == Some(edit.index) => self.document.annotations.get(edit.index),
+            })) if self.selected_annotation_index() == Some(edit.index) => {
+                self.document.annotations.get(edit.index)
+            }
             _ => self
-                .selection
+                .selected_annotation_index()
                 .and_then(|index| self.displayed_annotation(index)),
         }
     }

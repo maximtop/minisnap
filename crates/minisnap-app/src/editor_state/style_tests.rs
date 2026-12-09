@@ -3,13 +3,14 @@ use super::super::test_helpers::{
 };
 use super::super::tools::DEFAULT_STROKE_WIDTH;
 use super::*;
+use crate::editor_state::SelectedItem;
 use minisnap_core::config::ToolDefaults;
 
 #[test]
 fn test_selected_colour_commits_one_step_and_sets_default() {
     let original = arrow([10.0, 10.0], [90.0, 10.0]);
     let mut state = editor_with_annotations(vec![original.clone()]);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     let blue = [30, 136, 229, 255];
 
     state
@@ -40,7 +41,7 @@ fn test_selected_colour_commits_one_step_and_sets_default() {
         color: blue,
         stroke_width: 4.0,
     }]);
-    unchanged.selection = Some(0);
+    unchanged.selection = Some(SelectedItem::Annotation(0));
     unchanged
         .set_color(blue)
         .expect("an unchanged colour only sets the default");
@@ -56,7 +57,7 @@ fn test_selected_colour_commits_one_step_and_sets_default() {
 fn test_stroke_previews_commit_once_and_set_default() {
     let original = arrow([10.0, 10.0], [90.0, 10.0]);
     let mut state = editor_with_annotations(vec![original.clone()]);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
 
     state.preview_stroke(12.0);
     assert_eq!(state.take_tool_default_changes(), ToolDefaults::default());
@@ -148,7 +149,7 @@ fn test_cancelled_or_unchanged_stroke_preserves_default_and_history() {
     assert_eq!(next.stroke_width, default_width);
 
     let mut unchanged = editor_with_annotations(vec![original.clone()]);
-    unchanged.selection = Some(0);
+    unchanged.selection = Some(SelectedItem::Annotation(0));
     unchanged.preview_stroke(6.0);
     assert!(
         !unchanged
@@ -168,7 +169,7 @@ fn test_cancelled_or_unchanged_stroke_preserves_default_and_history() {
 fn test_selected_text_colour_updates_ink_and_default() {
     let original = text_annotation([20.0, 30.0], "colour", 0.6);
     let mut state = editor_with_annotations(vec![original.clone()]);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     let blue = [30, 136, 229, 255];
 
     state
@@ -226,7 +227,7 @@ fn test_rectangle_stroke_default_is_independent_of_the_arrow_default() {
         stroke_width: 4.0,
         filled: false,
     }));
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.preview_stroke(12.0);
     state.finish_annotation_edit().expect("the stroke applies");
 

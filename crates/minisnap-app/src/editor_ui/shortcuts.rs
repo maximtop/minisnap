@@ -1,4 +1,4 @@
-use crate::editor_state::{ActiveDraft, EditorState, ToolKind};
+use crate::editor_state::{ActiveDraft, EditorState, MIN_LAYERS_FOR_PANEL, ToolKind};
 
 use super::EditorAction;
 use super::canvas::ZOOM_STEP;
@@ -133,8 +133,33 @@ pub(super) fn handle_shortcuts(
         state.set_status(err.to_string(), true);
     }
 
+    if !super::editor_text_field_has_focus(ctx)
+        && ctx.input(|input| is_shortcut(input, egui::Key::V, true, false))
+    {
+        *action = EditorAction::PasteFromClipboard;
+    }
+
     if ctx.wants_keyboard_input() {
         return;
+    }
+
+    if state.document.layers().len() >= MIN_LAYERS_FOR_PANEL
+        && ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::L,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none()
+                )
+            })
+        })
+    {
+        state.layers_panel_open = !state.layers_panel_open;
     }
 
     let (enter, copy, save, undo, redo, zoom_in, zoom_out, zoom_reset) = ctx.input(|input| {

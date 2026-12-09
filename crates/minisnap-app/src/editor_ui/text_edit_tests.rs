@@ -7,8 +7,9 @@ use minisnap_core::render::{
     callout_geometry, callout_geometry_with_layout, layout_text, rotate_about,
 };
 
+use crate::document_texture::EditorTextures;
 use crate::editor_state::{
-    ActiveDraft, EditorState, TextDraft, TextPlacement, ToolKind, ViewportTransform,
+    ActiveDraft, EditorState, SelectedItem, TextDraft, TextPlacement, ToolKind, ViewportTransform,
 };
 
 use super::super::draw_editor_ui;
@@ -47,7 +48,7 @@ fn run_editor_output(
         let _ = draw_editor_ui(
             ctx,
             state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
         );
@@ -68,7 +69,7 @@ fn test_focused_inline_text_backspace_edits_only_text() {
     click_canvas_at(&ctx, &mut state, empty);
     assert!(matches!(state.active_draft, Some(ActiveDraft::Text(_))));
 
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     ctx.memory_mut(|memory| memory.request_focus(inline_text_id()));
     crate::test_support::run_frame(&ctx, vec![egui::Event::Text("ab".to_string())], |ctx| {
         let _ = draw_editor_frame(ctx, &mut state);
@@ -89,7 +90,7 @@ fn test_focused_inline_text_backspace_edits_only_text() {
         other => panic!("expected a text draft, got {other:?}"),
     }
     assert_eq!(state.document.annotations.len(), 1, "the arrow survives");
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
 }
 
 #[test]
@@ -107,7 +108,11 @@ fn test_double_click_text_starts_inline_edit() {
     click_canvas_at(&ctx, &mut state, target);
     click_canvas_at(&ctx, &mut state, target);
 
-    assert_eq!(state.selection, Some(0), "the double click keeps the index");
+    assert_eq!(
+        state.selection,
+        Some(SelectedItem::Annotation(0)),
+        "the double click keeps the index"
+    );
     assert!(
         ctx.memory(|memory| memory.has_focus(inline_text_id())),
         "the double click focuses the inline field"
@@ -1477,7 +1482,7 @@ fn test_inline_backspace_and_delete_edit_characters_only() {
     let empty = Pos2::from(transform.image_to_screen([160.0, 120.0]));
     click_canvas_at(&ctx, &mut state, empty);
     assert!(matches!(state.active_draft, Some(ActiveDraft::Text(_))));
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     ctx.memory_mut(|memory| memory.request_focus(inline_text_id()));
     crate::test_support::run_frame(&ctx, vec![egui::Event::Text("ab".to_string())], |ctx| {
         let _ = draw_editor_frame(ctx, &mut state);

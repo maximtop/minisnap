@@ -174,6 +174,25 @@ impl AppState {
         self.maybe_install_update();
     }
 
+    /// Read the clipboard on a worker for one `⌘V` paste.
+    pub(super) fn start_clipboard_paste(&mut self, window_id: WindowId) {
+        if self.is_handing_off() {
+            tracing::debug!("the clipboard paste is deferred while the app hands off");
+            return;
+        }
+        let Some(instance_id) = self.window_host.editor_instance_id(window_id) else {
+            return;
+        };
+        self.busy.start_clipboard_read();
+        runtime::spawn_clipboard_paste(
+            window_id,
+            instance_id,
+            self.clipboard.clone(),
+            self.notifier.clone(),
+            self.proxy.clone(),
+        );
+    }
+
     /// Copy a window's current document to the clipboard.
     ///
     /// The copy takes the next number so a slow one never overwrites a newer
@@ -225,6 +244,83 @@ impl AppState {
                     .unwrap_or_default();
                 self.start_upload(window_id, destination);
             }
+            EditorAction::PasteFromClipboard => self.start_clipboard_paste(window_id),
+        }
+    }
+
+    /// Start the worker that converts one layer into its GPU texture.
+    pub(super) fn start_layer_texture_conversion(
+        &mut self,
+        window_id: WindowId,
+        conversion: crate::window_host::LayerTextureConversion,
+    ) {
+        let Some(pixels) = self
+            .window_host
+            .layer_pixels(window_id, conversion.layer_id)
+        else {
+            return;
+        };
+        let Some(job_id) = self
+            .window_host
+            .start_layer_texture(window_id, conversion.layer_id)
+        else {
+            return;
+        };
+
+        if let Err(err) = runtime::spawn_layer_texture(
+            window_id,
+            conversion.layer_id,
+            job_id,
+            pixels,
+            conversion.size,
+            self.proxy.clone(),
+        ) {
+            tracing::warn!(
+                error = %err,
+                window_id = ?window_id,
+                layer_id = ?conversion.layer_id,
+                "the layer texture worker could not start"
+            );
+            self.window_host
+                .abandon_layer_texture(window_id, conversion.layer_id, job_id);
+        }
+    }
+
+    /// Start the worker that converts one layer into its panel thumbnail.
+    pub(super) fn start_layer_thumbnail_conversion(
+        &mut self,
+        window_id: WindowId,
+        conversion: crate::window_host::LayerThumbnailConversion,
+    ) {
+        let Some(pixels) = self
+            .window_host
+            .layer_pixels(window_id, conversion.layer_id)
+        else {
+            return;
+        };
+        let Some(job_id) = self
+            .window_host
+            .start_layer_thumbnail(window_id, conversion.layer_id)
+        else {
+            return;
+        };
+
+        if let Err(err) = runtime::spawn_layer_thumbnail(
+            window_id,
+            conversion.layer_id,
+            job_id,
+            pixels,
+            conversion.size,
+            self.proxy.clone(),
+        ) {
+            tracing::warn!(
+                error = %err,
+                window_id = ?window_id,
+                layer_id = ?conversion.layer_id,
+                "the layer thumbnail worker could not start"
+            );
+            self.window_host
+                .abandon_layer_thumbnail(window_id, conversion.layer_id, job_id);
         }
     }
 

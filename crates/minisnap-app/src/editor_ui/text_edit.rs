@@ -6,7 +6,7 @@ use crate::editor_state::{
 };
 
 use super::fonts::annotation_font;
-use super::input::{press_pointer_pos, release_pointer_pos};
+use super::pointer::{press_pointer_pos, release_pointer_pos};
 use super::resize::{resize_height_input_id, resize_width_input_id};
 
 pub(super) fn inline_text_id() -> egui::Id {

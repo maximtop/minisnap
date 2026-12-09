@@ -6,6 +6,11 @@ use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke,
 
 use crate::document::{Annotation, AnnotationRect, ImageDocument};
 
+mod compose;
+
+pub(crate) use compose::compose_layers_region;
+pub use compose::{compose_document_pixels, compose_layers, layer_pixel_coverage};
+
 /// Opacity applied to every highlight annotation, in the preview and on export
 /// (~40%).
 pub const HIGHLIGHT_ALPHA: u8 = 102;
@@ -1124,43 +1129,27 @@ pub enum RenderError {
 
 /// Draw every annotation onto the pixels the document shows.
 ///
-/// The screenshot base goes through the pixel effects first, then the ink a
-/// crop froze, and only then the live vector annotations, so ink stays sharp
-/// above a blur and a spotlight dim whatever the drawing order.
+/// The visible layers compose first, the screenshot then goes through the pixel
+/// effects, then the ink a crop froze, and only then the live vector
+/// annotations, so ink stays sharp above a blur and a spotlight dim whatever
+/// the drawing order.
 pub fn flatten_document(doc: &ImageDocument) -> Result<RgbaImage, RenderError> {
+    let composed = compose_layers(doc.layers(), [doc.width(), doc.height()]);
     let has_effects = doc.annotations.iter().any(Annotation::is_pixel_effect);
     if !has_effects && doc.frozen_ink.is_none() {
-        return bake_annotations(&doc.base_image, &doc.annotations);
+        return bake_annotations(composed, &doc.annotations);
     }
 
-    let composed =
-        compose_document_pixels(&doc.base_image, doc.frozen_ink.as_ref(), &doc.annotations);
+    let composed = compose_document_pixels(&composed, doc.frozen_ink.as_deref(), &doc.annotations);
     if !doc.annotations.iter().any(Annotation::is_ink) {
         return Ok(composed);
     }
-    bake_annotations(&composed, &doc.annotations)
-}
-
-/// Apply the pixel effects and composite the frozen-ink layer, without drawing
-/// the live vector annotations.
-///
-/// The editor's texture source uses this to produce the pixels below its canvas
-/// painter.
-pub fn compose_document_pixels(
-    image: &RgbaImage,
-    frozen_ink: Option<&RgbaImage>,
-    annotations: &[Annotation],
-) -> RgbaImage {
-    let mut composed = crate::effects::apply_effects(image, annotations);
-    if let Some(layer) = frozen_ink {
-        crate::effects::composite_over(&mut composed, layer);
-    }
-    composed
+    bake_annotations(composed, &doc.annotations)
 }
 
 /// Draw annotations over an image and return the new pixels.
 pub(crate) fn bake_annotations(
-    image: &RgbaImage,
+    image: RgbaImage,
     annotations: &[Annotation],
 ) -> Result<RgbaImage, RenderError> {
     let (width, height) = image.dimensions();
@@ -1169,11 +1158,11 @@ pub(crate) fn bake_annotations(
     }
 
     if annotations.is_empty() {
-        return Ok(image.clone());
+        return Ok(image);
     }
 
     let mut pixmap = Pixmap::new(width, height).ok_or(RenderError::PixmapAllocation)?;
-    copy_premultiplied(image, &mut pixmap);
+    copy_premultiplied(&image, &mut pixmap);
     draw_ink(&mut pixmap, annotations)?;
     Ok(unpremultiply(&pixmap))
 }

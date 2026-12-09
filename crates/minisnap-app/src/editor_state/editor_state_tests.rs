@@ -146,7 +146,7 @@ fn test_last_image_reopens_latest_close_and_empties_slot() {
     });
 
     let reopened = reopened.expect("the latest document was opened");
-    assert_eq!(reopened.document.base_image, test_image(200, 150));
+    assert_eq!(*reopened.document.layers()[0].pixels, test_image(200, 150));
     assert_eq!(reopened.document.annotations, vec![annotation]);
     assert!(!last_image.is_available());
 }
@@ -161,7 +161,7 @@ fn test_last_image_failed_open_preserves_document_for_retry() {
     assert!(last_image.is_available());
 
     last_image.reopen(|document| {
-        assert_eq!(document.base_image, test_image(200, 150));
+        assert_eq!(*document.layers()[0].pixels, test_image(200, 150));
         assert_eq!(document.annotations, vec![annotation]);
         None
     });
@@ -341,4 +341,15 @@ fn test_tool_switch_commits_an_outside_text_and_grows_the_canvas() {
         Annotation::Text { .. }
     ));
     assert_eq!(state.texture_key().revision, 1);
+}
+
+#[test]
+fn test_editor_instances_are_unique_and_accept_only_their_paste() {
+    let first = editor(40, 30);
+    let second = editor(40, 30);
+
+    assert_ne!(first.instance_id(), second.instance_id());
+    assert!(first.accepts_paste(first.instance_id()));
+    assert!(!first.accepts_paste(second.instance_id()));
+    assert!(!second.accepts_paste(first.instance_id()));
 }

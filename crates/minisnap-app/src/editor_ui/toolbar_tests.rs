@@ -16,9 +16,12 @@ use super::super::test_helpers::{
     test_state, test_text,
 };
 use super::super::text_edit::inline_text_id;
+use crate::document_texture::EditorTextures;
+use crate::editor_state::SelectedItem;
 
 /// Every toolbar member recorded while Arrow is selected, in drawing order.
-const TOOLBAR_MEMBERS: [&str; 20] = [
+const TOOLBAR_MEMBERS: [&str; 21] = [
+    "tool_select",
     "tool_arrow",
     "tool_rectangle",
     "tool_ellipse",
@@ -61,7 +64,7 @@ fn test_toolbar_undo_and_redo_stay_inside_the_window_at_every_width() {
             let _ = draw_editor_ui(
                 ctx,
                 &mut state,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 UploadDestination::Sftp,
             );
@@ -127,6 +130,7 @@ fn test_toolbar_buttons_select_the_tool_and_show_its_options() {
     let mut state = test_state(120, 90);
 
     let tools = [
+        (ToolKind::Select, "tool_select", "Select · V", None, false),
         (
             ToolKind::Arrow,
             "tool_arrow",
@@ -382,7 +386,7 @@ fn test_swatch_click_keeps_latest_color_when_the_local_color_matches() {
                 &mut first,
                 test_arrow([10.0, 10.0], [80.0, 10.0], chosen, width),
             );
-            first.selection = Some(0);
+            first.selection = Some(SelectedItem::Annotation(0));
         }
 
         second
@@ -505,6 +509,9 @@ fn test_size_slider_changes_only_the_selected_tool_setting() {
 
 /// Recorded editor controls that may legitimately take keyboard focus.
 const EDITOR_CONTROL_KEYS: &[&str] = &[
+    "tool_select",
+    "layers_toggle",
+    "layers_close",
     "tool_arrow",
     "tool_rectangle",
     "tool_ellipse",
@@ -672,7 +679,7 @@ fn test_selected_arrow_uses_stroke_in_every_drawing_tool() {
             &mut state,
             test_arrow([20.0, 40.0], [120.0, 40.0], swatch_ink("Blue"), 12.0),
         );
-        state.selection = Some(0);
+        state.selection = Some(SelectedItem::Annotation(0));
 
         let texts = crate::test_support::frame_texts(&ctx, Vec::new(), |ctx| {
             let _ = draw_editor_frame(ctx, &mut state);
@@ -710,7 +717,7 @@ fn test_selected_slider_release_and_escape_end_the_gesture() {
         &mut state,
         test_arrow([20.0, 40.0], [120.0, 40.0], swatch_ink("Red"), 4.0),
     );
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
 
     let slider = {
         run_frame(&ctx, &mut state, Vec::new());
@@ -726,7 +733,7 @@ fn test_selected_slider_release_and_escape_end_the_gesture() {
 
     state.undo();
     assert_eq!(state.selection, None);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
 
     click_size_slider_at(&ctx, &mut state, slider.left());
     match &state.document.annotations[0] {
@@ -751,7 +758,11 @@ fn test_selected_slider_release_and_escape_end_the_gesture() {
         other => panic!("expected an arrow, got {other:?}"),
     }
     assert!((state.stroke_width - (before + 0.5)).abs() < 1e-6);
-    assert_eq!(state.selection, Some(0), "the keyboard keeps the selection");
+    assert_eq!(
+        state.selection,
+        Some(SelectedItem::Annotation(0)),
+        "the keyboard keeps the selection"
+    );
 
     let fresh_ctx = editor_context();
     let mut escaped = test_state(200, 150);
@@ -759,7 +770,7 @@ fn test_selected_slider_release_and_escape_end_the_gesture() {
         &mut escaped,
         test_arrow([20.0, 40.0], [120.0, 40.0], swatch_ink("Red"), 4.0),
     );
-    escaped.selection = Some(0);
+    escaped.selection = Some(SelectedItem::Annotation(0));
     run_frame(&fresh_ctx, &mut escaped, Vec::new());
     let slider = crate::test_support::widget_rect("size_slider").expect("the slider is recorded");
     let start = slider.center();
@@ -804,7 +815,7 @@ fn test_selected_slider_release_and_escape_end_the_gesture() {
         &mut unchanged,
         test_arrow([20.0, 40.0], [120.0, 40.0], swatch_ink("Red"), 32.0),
     );
-    unchanged.selection = Some(0);
+    unchanged.selection = Some(SelectedItem::Annotation(0));
     unchanged.stroke_width = 32.0;
     run_frame(&first_change_ctx, &mut unchanged, Vec::new());
     let slider = crate::test_support::widget_rect("size_slider").expect("the slider is recorded");
@@ -894,7 +905,7 @@ fn test_selected_text_font_slider_drag_commits_one_undo_step() {
     let mut state = test_state(200, 150);
     let original = test_text([40.0, 50.0], "size", 0.0);
     add_test_text(&mut state, original.clone());
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     run_frame(&ctx, &mut state, Vec::new());
     let slider = crate::test_support::widget_rect("size_slider").expect("the slider is recorded");
 
@@ -922,7 +933,7 @@ fn test_selected_slider_fast_release_commits_the_stroke() {
         &mut state,
         test_arrow([20.0, 40.0], [120.0, 40.0], swatch_ink("Red"), 4.0),
     );
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     run_frame(&ctx, &mut state, Vec::new());
     let slider = crate::test_support::widget_rect("size_slider").expect("the slider is recorded");
     let start = slider.center();
@@ -974,7 +985,7 @@ fn test_first_slider_touch_keeps_a_resized_width_above_the_range() {
             height: 750,
         }))
         .expect("the resize succeeds");
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     run_frame(&ctx, &mut state, Vec::new());
     let slider = crate::test_support::widget_rect("size_slider").expect("the slider is recorded");
     let thumb = egui::pos2(slider.right() - 1.0, slider.center().y);
@@ -1014,5 +1025,44 @@ fn test_ink_group_inset_keeps_the_selected_ring_off_the_separator() {
     assert!(
         clearance >= expected,
         "the selected ring must clear the separator: {clearance} < {expected}"
+    );
+}
+
+#[test]
+fn test_toolbar_shows_the_layers_toggle_on_one_row_at_the_minimum_width() {
+    let ctx = editor_context();
+    let mut state = test_state(300, 200);
+    state
+        .paste_clipboard_image(image::RgbaImage::from_pixel(
+            20,
+            10,
+            image::Rgba([1, 2, 3, 255]),
+        ))
+        .expect("the layer is pasted");
+    let width = crate::window_host::MIN_WINDOW_WIDTH;
+    let mut draw = |ctx: &egui::Context| {
+        let _ = draw_editor_frame(ctx, &mut state);
+    };
+    crate::test_support::run_frame_with_screen(&ctx, [width, 700.0], Vec::new(), &mut draw);
+    crate::test_support::run_frame_with_screen(&ctx, [width, 700.0], Vec::new(), &mut draw);
+
+    let select = crate::test_support::widget_rect("tool_select").expect("the Select tool");
+    let resize = crate::test_support::widget_rect("tool_resize").expect("the Resize tool");
+    let toggle = crate::test_support::widget_rect("layers_toggle").expect("the Layers toggle");
+    assert!(
+        select.left() >= crate::theme::TRAFFIC_LIGHTS_INSET - 1.0,
+        "the Select tool starts at the traffic lights inset"
+    );
+    assert!(
+        (select.center().y - toggle.center().y).abs() <= 1.0,
+        "the Layers toggle shares the toolbar row"
+    );
+    assert!(
+        resize.right() <= toggle.left() + 0.5,
+        "the Layers toggle sits right of the tools"
+    );
+    assert!(
+        toggle.right() <= width,
+        "the Layers toggle stays inside the minimum width"
     );
 }

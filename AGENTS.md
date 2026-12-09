@@ -21,6 +21,10 @@
 minisnap is a personal macOS menu bar app written in Rust. It captures a
 screen area or the full screen, or opens an image from the clipboard, in an
 editor window where the user zooms, crops, resizes, and annotates the image.
+The editor holds the screenshot as a stack of equal image layers: `⌘V` pastes
+another clipboard image as a layer, `Select` (`V`) moves and proportionally
+resizes a layer, and the collapsible `Layers` (`L`) panel hides, reorders, and
+deletes layers.
 It also records a screen area or the main display, silently and with the
 cursor, and opens the movie in a result window where the user plays it, trims
 it, and exports MP4 or MOV at a chosen quality. A screenshot result is
@@ -139,13 +143,21 @@ minisnap/
     │       ├── command.rs   # CommandRunner and its external command output
     │       ├── config.rs    # AppConfig (config.toml), SecretStore, Keychain
     │       ├── diagnostic.rs # Bounded stderr drain of screencapture and avconvert
-    │       ├── document.rs  # ImageDocument, annotations, crop, resize, undo
+    │       ├── document/    # ImageDocument, annotations, layers, crop, resize, undo
+    │       │   ├── mod.rs   # ImageDocument, EditCommand, DocumentError, apply dispatch
+    │       │   ├── canvas.rs # Content bounds, refit, growth padding, shifts, scaling
+    │       │   ├── crop.rs  # Crop plan, annotation placement, spotlight clipping
+    │       │   ├── history.rs # Undo snapshots, HistoryStep, undo and redo
+    │       │   └── layers.rs # LayerId, ImageLayer, layer commands
     │       ├── effects.rs   # Blur and spotlight pixel effects on the screenshot
     │       ├── filename.rs  # Screenshot or recording filename from the user's template
     │       ├── media/       # MediaPlayer, Thumbnailer, VideoExporter (avconvert)
     │       ├── notify.rs    # Notifier over UNUserNotificationCenter or osascript
     │       ├── recording.rs # RecordingBackend over screencapture -v
-    │       ├── render.rs    # flatten_document, encode_image (PNG, JPEG)
+    │       ├── render/      # flatten_document, encode_image (PNG, JPEG)
+    │       │   ├── mod.rs   # Vector ink, text, hit testing, flattening, encoding
+    │       │   └── compose.rs # Layer composition and pixel effect composition
+    │       ├── resample.rs  # Premultiplied Lanczos3 resampling
     │       ├── update/      # Versions, bundle identity, release feed, verified install, relaunch helper
     │       └── upload/      # Uploader trait, SFTP, known_hosts, Google Drive (gdrive feature)
     ├── xtask/               # CI entry point for nightly version allocation
@@ -186,7 +198,9 @@ minisnap/
             │   ├── surface.rs  # GPU surfaces, egui resources, drawing and window events
             │   ├── windows.rs  # Window creation, closing, frames, focus, Dock and Preferences
             │   ├── clip.rs     # Result player, video textures, thumbnails and exports
-            │   ├── texture.rs  # Document texture cache and conversion jobs
+            │   ├── texture/    # Document texture cache and conversion jobs
+            │   │   ├── mod.rs  # Composite texture, conversion jobs and sync
+            │   │   └── layers.rs # Layer textures, panel thumbnails and conversions
             │   ├── upload.rs   # Session window upload status, retries and connection results
             │   ├── input.rs    # Keyboard commands and focus-loss recovery
             │   └── test_helpers.rs # Shared window content and headless frame fixtures
@@ -202,7 +216,9 @@ minisnap/
             │   ├── resize.rs   # Resize fields and popover
             │   ├── canvas.rs   # Canvas, checkerboard, document drawing, scroll and zoom
             │   ├── paint.rs    # Annotation, draft and selection painting
-            │   ├── input.rs    # Canvas input, pointer events and releases
+            │   ├── input.rs    # Canvas input, shape drafts and gesture dispatch
+            │   ├── pointer.rs  # Ordered primary press and release readers
+            │   ├── select.rs   # Select tool drags and cursor
             │   ├── gestures.rs # Canvas gesture helpers
             │   ├── crop.rs     # Crop overlay, controls, cursor and drag
             │   ├── text_edit.rs # Inline text layout, input, selection and IME
@@ -210,11 +226,17 @@ minisnap/
             │   ├── overlay.rs  # Shared canvas overlay layout and frame
             │   ├── fonts.rs    # Embedded and symbol fonts
             │   ├── shortcuts.rs # Keyboard commands and tool bindings
+            │   ├── layers/     # Right-side Layers panel
+            │   │   ├── mod.rs  # Panel, header and applying the row actions
+            │   │   ├── row.rs  # Row layout, thumbnail and buttons
+            │   │   ├── reorder.rs # Drop gap, insertion line, chip and drop index
+            │   │   └── menu.rs # Row context menu
             │   └── test_helpers.rs # Shared frame, gesture and painting fixtures
             ├── editor_state/   # Editor state and document edits
             │   ├── mod.rs      # EditorState, tool selection, reopen and file export
             │   ├── tools.rs    # Tools, defaults, swatches and size variants
             │   ├── draft.rs    # Canvas gestures, live drafts and shape commits
+            │   ├── layer_edit.rs # Layer hit testing, proportional resize, paste and order
             │   ├── annotation_edit.rs # Selection, grips and annotation edits
             │   ├── crop.rs     # Crop geometry, hit testing and confirmation
             │   ├── viewport.rs # Transforms, zoom and pan
@@ -399,6 +421,36 @@ minisnap is a long-lived menu bar process. Design for that:
   player wakes it, or once when a background result changes what a window
   shows. A playing result window schedules its next video frame with
   `video_deadline`; a paused one has no deadline.
+- `ImageDocument` is an ordered stack of `ImageLayer` items plus `canvas_size`,
+  not a single base image. Layers share pixels through `Arc<RgbaImage>`, so
+  moving, resizing, hiding, or reordering a layer never resamples them; only
+  its `rect`, visibility, or order change. The `Layers` panel reorders by
+  dragging a row or by a context-menu command; each applies one
+  `EditCommand::ReorderLayer` and selects the moved layer, and the transient
+  drag stays inside `editor_ui/layers/reorder.rs`. Every layer edit that
+  changes the content bounds refits the canvas and reports a signed `offset`
+  that `EditorState` applies to `pan`. Annotation edits only grow: `AddAnnotation`
+  enlarges the canvas when the ink reaches past an edge and shifts the content
+  when the growth is on the left or top, while `UpdateAnnotation` and
+  `RemoveAnnotation` leave the canvas unchanged. Rendering is three
+  tiers in strict order: visible layers bottom to top, `Blur` and `Spotlight`,
+  then `frozen_ink` and vector ink. `render::compose_layers` copies a single
+  1:1 layer directly and resamples any scaled layer with `Lanczos3`.
+- `⌘V` in a focused editor outside a text field reads the clipboard on a
+  worker through `spawn_clipboard_paste`. `ClipboardPasteFinished` adds a valid
+  image as a top layer centred in the viewport, selects it, switches to
+  `Select` (`V`), and opens the `Layers` panel at two layers. An empty,
+  text-only, or unreadable clipboard leaves the document and both status slots
+  untouched. `WindowHost` caches, per `LayerId`, a device-capped source texture
+  and, for a scaled layer, a preview resampled with the export `Lanczos3` path
+  to the integer pixel coverage the layer composites at, plus a small thumbnail
+  for the `Layers` panel. The canvas paints the preview only once it matches
+  the committed coverage and no live transform runs; otherwise it paints the
+  source, over the fractional rectangle during a transform. It keeps textures
+  reachable from undo and redo, and builds a single composite texture on the
+  texture worker only when the document has pixel effects or frozen ink. A live
+  layer drag paints the cached layer textures and the effect outlines until the
+  release. See `editor_state/layer_edit.rs` and `editor_ui/layers/`.
 - Each editor window owns its `EditorState` and `ImageDocument`, and each
   result window its `ClipState`, `MediaPlayer`, source `TempFileGuard`, cached
   export guard, and video texture, keyed by `WindowId` in `WindowHost`. A
@@ -577,8 +629,8 @@ minisnap is a long-lived menu bar process. Design for that:
 
 - **Separation of Concerns** — `minisnap-core` holds the logic,
   `minisnap-app` holds windows, input, and the event loop.
-- **Single Responsibility Principle** — one module per concern: `document.rs`
-  edits, `render.rs` draws, `upload/sftp.rs` uploads over SFTP.
+- **Single Responsibility Principle** — one module per concern: `document/`
+  edits, `render/` draws, `upload/sftp.rs` uploads over SFTP.
 - **Dependency Direction** — `minisnap-app` depends on `minisnap-core`, never
   the reverse.
 - **Explicit Boundaries** — the operating system and the network sit behind
@@ -717,12 +769,14 @@ Rules:
   and requests a repaint when they differ; `canvas_overlay` in
   `editor_ui/overlay.rs` does this for the canvas status and the crop strip.
 - Preview and export MUST agree. The editor preview reuses the geometry,
-  widths, and constants from `render.rs` (`compute_arrow_geometry`,
+  widths, and constants from `render/mod.rs` (`compute_arrow_geometry`,
   `callout_geometry`/`CalloutGeometry`, `callout_stroke_width`,
   `AnnotationRect::corners`, `ellipse_contour`, `layout_text`/`TextLayout`,
   `ARROW_TRIANGLES`, `ARROW_OUTLINE_WIDTH`, `arrow_edge_pass_width`,
   `contrast_edge`, `text_edge_reach`, `HIGHLIGHT_ALPHA`,
-  `EMBEDDED_FONT_BYTES`); export always goes through `flatten_document`.
+  `EMBEDDED_FONT_BYTES`); export always goes through `flatten_document`. The
+  canvas paints `render::compose_layers` or the per-layer GPU textures and must
+  match the three-tier export order.
   `effects::apply_effects` and `render::compose_document_pixels` produce the
   screenshot pixels below the ink, shared by export and the editor texture.
   Annotation text on the canvas is laid out with `annotation_font`

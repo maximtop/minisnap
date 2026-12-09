@@ -35,7 +35,7 @@ fn test_place_editor_window_centres_the_default_frame_on_the_primary_screen() {
 #[test]
 fn test_place_editor_window_restores_the_remembered_frame() {
     let primary = primary_screen();
-    let remembered = frame(200.0, 150.0, 900.0, 700.0);
+    let remembered = frame(200.0, 150.0, MIN_WINDOW_WIDTH, 700.0);
 
     let placed = place_editor_window(Some(remembered), &[primary], Some(primary), &[]);
 
@@ -46,7 +46,7 @@ fn test_place_editor_window_restores_the_remembered_frame() {
 fn test_place_editor_window_keeps_a_frame_inside_the_secondary_screen() {
     let primary = primary_screen();
     let secondary = screen(1440.0, 0.0, 1920.0, 1080.0);
-    let remembered = frame(1500.0, 100.0, 900.0, 700.0);
+    let remembered = frame(1500.0, 100.0, MIN_WINDOW_WIDTH, 700.0);
 
     let placed = place_editor_window(Some(remembered), &[primary, secondary], Some(primary), &[]);
 

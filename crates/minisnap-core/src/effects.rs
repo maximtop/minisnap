@@ -75,24 +75,56 @@ pub fn dim_image(image: &mut RgbaImage) {
 /// Composite a straight-alpha layer over a straight-alpha base, source over.
 pub fn composite_over(base: &mut RgbaImage, layer: &RgbaImage) {
     for (target, source) in base.pixels_mut().zip(layer.pixels()) {
-        let source_alpha = u32::from(source[3]);
-        if source_alpha == 0 {
+        blend_pixel(target, *source);
+    }
+}
+
+/// Composite a straight-alpha layer over a straight-alpha base at `(x, y)`.
+///
+/// Source pixels that land outside the base are clipped away.
+pub fn composite_over_at(base: &mut RgbaImage, layer: &RgbaImage, x: i64, y: i64) {
+    let (base_width, base_height) = base.dimensions();
+    let base_width = i64::from(base_width);
+    let base_height = i64::from(base_height);
+    for (source_x, source_y, source) in layer.enumerate_pixels() {
+        let target_x = x + i64::from(source_x);
+        let target_y = y + i64::from(source_y);
+        if target_x < 0 || target_y < 0 || target_x >= base_width || target_y >= base_height {
             continue;
         }
-        let target_alpha = u32::from(target[3]);
-        let inverse = 255 - source_alpha;
-        // The source alpha above is positive, so the output alpha is too.
-        let output_alpha = source_alpha + (target_alpha * inverse + 127) / 255;
-        let denominator = u64::from(output_alpha) * 255;
-        for channel in 0..3 {
-            let source_term = u64::from(source[channel]) * u64::from(source_alpha) * 255;
-            let target_term =
-                u64::from(target[channel]) * u64::from(target_alpha) * u64::from(inverse);
-            let blended = (source_term + target_term + denominator / 2) / denominator;
-            target[channel] = blended.min(255) as u8;
-        }
-        target[3] = output_alpha.min(255) as u8;
+        blend_pixel(
+            base.get_pixel_mut(target_x as u32, target_y as u32),
+            *source,
+        );
     }
+}
+
+/// Blend one straight-alpha source pixel over one straight-alpha base pixel.
+pub fn blend_pixel(base: &mut Rgba<u8>, source: Rgba<u8>) {
+    let source_alpha = u32::from(source[3]);
+    if source_alpha == 0 {
+        return;
+    }
+    let target_alpha = u32::from(base[3]);
+    let inverse = 255 - source_alpha;
+    // The source alpha above is positive, so the output alpha is too.
+    let output_alpha = source_alpha + (target_alpha * inverse + 127) / 255;
+    let denominator = u64::from(output_alpha) * 255;
+    for channel in 0..3 {
+        let source_term = u64::from(source[channel]) * u64::from(source_alpha) * 255;
+        let target_term = u64::from(base[channel]) * u64::from(target_alpha) * u64::from(inverse);
+        let blended = (source_term + target_term + denominator / 2) / denominator;
+        base[channel] = blended.min(255) as u8;
+    }
+    base[3] = output_alpha.min(255) as u8;
+}
+
+/// First pixel index whose centre lies at or past `edge`.
+///
+/// The value is unclamped, so a caller with a smaller image or canvas clamps it
+/// to that content's extent.
+pub(crate) fn pixel_centre_edge(edge: f32) -> f32 {
+    (edge - PIXEL_CENTRE).ceil()
 }
 
 /// Half-open pixel-centre bounds of a rectangle clipped to an image.
@@ -100,10 +132,10 @@ pub fn composite_over(base: &mut RgbaImage, layer: &RgbaImage) {
 /// A pixel index `i` is inside when `min <= i + 0.5 < max`, so a fractional
 /// edge selects the same pixels on export and on the canvas.
 fn clipped_region(rect: AnnotationRect, width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
-    let x0 = ((rect.min[0] - PIXEL_CENTRE).ceil()).clamp(0.0, width as f32) as u32;
-    let x1 = ((rect.max[0] - PIXEL_CENTRE).ceil()).clamp(0.0, width as f32) as u32;
-    let y0 = ((rect.min[1] - PIXEL_CENTRE).ceil()).clamp(0.0, height as f32) as u32;
-    let y1 = ((rect.max[1] - PIXEL_CENTRE).ceil()).clamp(0.0, height as f32) as u32;
+    let x0 = pixel_centre_edge(rect.min[0]).clamp(0.0, width as f32) as u32;
+    let x1 = pixel_centre_edge(rect.max[0]).clamp(0.0, width as f32) as u32;
+    let y0 = pixel_centre_edge(rect.min[1]).clamp(0.0, height as f32) as u32;
+    let y1 = pixel_centre_edge(rect.max[1]).clamp(0.0, height as f32) as u32;
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
@@ -354,8 +386,8 @@ fn dim_outside_spotlights(image: &mut RgbaImage, annotations: &[Annotation]) {
             if row_centre < rect.min[1] || row_centre >= rect.max[1] {
                 continue;
             }
-            let start = ((rect.min[0] - PIXEL_CENTRE).ceil()).clamp(0.0, width as f32) as u32;
-            let end = ((rect.max[0] - PIXEL_CENTRE).ceil()).clamp(0.0, width as f32) as u32;
+            let start = pixel_centre_edge(rect.min[0]).clamp(0.0, width as f32) as u32;
+            let end = pixel_centre_edge(rect.max[0]).clamp(0.0, width as f32) as u32;
             if end > start {
                 intervals.push((start, end));
             }

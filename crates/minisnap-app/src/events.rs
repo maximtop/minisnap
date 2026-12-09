@@ -6,6 +6,7 @@ use minisnap_core::capture::TempFileGuard;
 #[cfg(feature = "gdrive")]
 use minisnap_core::config::GDriveConfig;
 use minisnap_core::config::{AppConfig, UploadDestination};
+use minisnap_core::document::LayerId;
 use minisnap_core::media::MediaInfo;
 use minisnap_core::update::app_bundle::RunningBuild;
 use minisnap_core::update::feed::Release;
@@ -15,7 +16,7 @@ use winit::window::WindowId;
 
 use crate::clip_state::ClipJobId;
 use crate::document_texture::TextureJobId;
-use crate::editor_state::{TextureKey, UploadId};
+use crate::editor_state::{EditorInstanceId, TextureKey, UploadId};
 use crate::recording_state::RecordingSessionId;
 
 /// Which capture trigger a hotkey or menu item requests.
@@ -127,6 +128,18 @@ pub enum AppEvent {
     ClipboardReadFinished {
         image: Option<RgbaImage>,
     },
+    /// A `⌘V` clipboard read for one editor window finished.
+    ///
+    /// `image` is `None` when the clipboard held no image or could not be read;
+    /// the document then stays unchanged and no notice is shown.
+    ClipboardPasteFinished {
+        /// Editor window that asked for the paste.
+        window_id: WindowId,
+        /// Editor instance that asked for the paste.
+        instance_id: EditorInstanceId,
+        /// The image to add, if the clipboard held one.
+        image: Option<RgbaImage>,
+    },
     StatusMessage {
         window_id: WindowId,
         message: String,
@@ -142,6 +155,28 @@ pub enum AppEvent {
         window_id: WindowId,
         job_id: TextureJobId,
         key: TextureKey,
+        color_image: egui::ColorImage,
+    },
+    /// One image layer's GPU texture finished converting on a worker.
+    LayerTextureFinished {
+        /// Editor window the layer belongs to.
+        window_id: WindowId,
+        /// Layer the converted pixels belong to.
+        layer_id: LayerId,
+        /// Conversion job that finished.
+        job_id: TextureJobId,
+        /// Converted pixels for the layer texture.
+        color_image: egui::ColorImage,
+    },
+    /// One image layer's `Layers` panel thumbnail finished converting on a worker.
+    LayerThumbnailFinished {
+        /// Editor window the layer belongs to.
+        window_id: WindowId,
+        /// Layer the converted pixels belong to.
+        layer_id: LayerId,
+        /// Conversion job that finished.
+        job_id: TextureJobId,
+        /// Converted pixels for the panel thumbnail.
         color_image: egui::ColorImage,
     },
     UploadFinished {

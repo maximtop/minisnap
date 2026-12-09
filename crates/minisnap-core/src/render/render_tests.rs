@@ -1,7 +1,8 @@
 use super::*;
-use crate::document::{Annotation, EditCommand, ImageDocument};
+use crate::document::{Annotation, AnnotationRect, EditCommand, ImageDocument};
 use ab_glyph::{Font, PxScale, ScaleFont, point};
 use image::{Rgba, RgbaImage};
+use std::sync::Arc;
 
 fn white_image(width: u32, height: u32) -> RgbaImage {
     RgbaImage::from_pixel(width, height, Rgba([255, 255, 255, 255]))
@@ -439,16 +440,65 @@ fn test_flatten_document_without_annotations_matches_base_image() {
     let doc = ImageDocument::new(gradient_image(16, 12));
     let flattened = flatten_document(&doc).expect("flattening succeeds");
 
-    assert_eq!(flattened.dimensions(), doc.base_image.dimensions());
-    assert_eq!(flattened, doc.base_image);
+    assert_eq!(flattened.dimensions(), doc.layers()[0].pixels.dimensions());
+    assert_eq!(flattened, *doc.layers()[0].pixels);
+
+    let composed = compose_layers(doc.layers(), [doc.width(), doc.height()]);
+    assert_eq!(
+        composed,
+        *doc.layers()[0].pixels,
+        "a single 1:1 layer must take the direct copy path"
+    );
 
     let mut translucent = RgbaImage::from_pixel(6, 5, Rgba([200, 100, 50, 128]));
     translucent.put_pixel(0, 0, Rgba([255, 0, 0, 1]));
     translucent.put_pixel(5, 4, Rgba([255, 0, 0, 0]));
-    let doc = ImageDocument::new(translucent);
+    let doc = ImageDocument::new(translucent.clone());
     let flattened = flatten_document(&doc).expect("flattening succeeds");
 
-    assert_eq!(flattened, doc.base_image);
+    assert_eq!(flattened, translucent);
+}
+
+fn rect(min: [f32; 2], max: [f32; 2]) -> AnnotationRect {
+    AnnotationRect::from_corners(min, max).expect("the test corners are finite")
+}
+
+#[test]
+fn test_flatten_document_renders_three_tiers_over_multiple_layers() {
+    let mut doc = ImageDocument::new(white_image(80, 60));
+    let mut second = RgbaImage::from_pixel(20, 20, Rgba([0, 0, 0, 255]));
+    second.put_pixel(0, 0, Rgba([0, 0, 0, 255]));
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(second),
+        rect: rect([40.0, 20.0], [60.0, 40.0]),
+        name: "Image 2".to_string(),
+    })
+    .expect("the second layer is added");
+    doc.apply(EditCommand::AddAnnotation(Annotation::Blur {
+        rect: rect([30.0, 10.0], [70.0, 50.0]),
+        strength: 8.0,
+    }))
+    .expect("the blur is added");
+    doc.apply(EditCommand::AddAnnotation(Annotation::Arrow {
+        start: [10.0, 55.0],
+        end: [70.0, 55.0],
+        color: [255, 0, 0, 255],
+        stroke_width: 6.0,
+    }))
+    .expect("the arrow is added");
+
+    let flattened = flatten_document(&doc).expect("flattening succeeds");
+
+    let blurred = (36..40).any(|x| flattened.get_pixel(x, 30)[0] < 250);
+    assert!(
+        blurred,
+        "the blur must bleed the combined layers just outside the black square"
+    );
+    let sharp = flattened
+        .pixels()
+        .filter(|pixel| pixel[0] > 200 && pixel[1] < 80 && pixel[2] < 80)
+        .count();
+    assert!(sharp > 0, "the vector arrow stays sharp above the blur");
 }
 
 #[test]

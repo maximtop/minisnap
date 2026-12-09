@@ -23,6 +23,10 @@ it, notifications carry minisnap's icon.
 2. Press `A` in the editor. Drag from the tail of the arrow to its tip.
 3. Press `⌘C` and paste the annotated screenshot where you need it.
 
+Press `⌘V` in the editor to paste another screenshot as a layer. Move and
+resize pasted images with the `V` tool, and hide, reorder, or delete them in the
+`Layers` panel (`L`).
+
 minisnap remembers your annotation tool sizes and color between editor
 windows and after you quit.
 

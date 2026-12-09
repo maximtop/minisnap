@@ -6,20 +6,26 @@ mod update;
 mod upload;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use image::RgbaImage;
 use minisnap_core::capture::CaptureBackend;
 use minisnap_core::config::VideoFormat;
+use minisnap_core::document::LayerId;
 use winit::event_loop::EventLoopProxy;
 use winit::window::WindowId;
 
-use crate::document_texture::{TextureJobId, TextureSource, document_color_image};
+use crate::document_texture::{
+    TextureJobId, TextureSource, document_color_image, layer_color_image,
+    layer_thumbnail_color_image,
+};
 use crate::editor_state::TextureKey;
 use crate::events::AppEvent;
 use crate::macos;
 
 pub(crate) use capture::{
     CopyOrder, CopySequence, snapshot_for_export, spawn_capture, spawn_clipboard_open,
-    spawn_copy_document,
+    spawn_clipboard_paste, spawn_copy_document,
 };
 pub(crate) use media::{ExportControl, spawn_clip_probe, spawn_clip_thumbnails, spawn_export};
 pub(crate) use recording::{RECORDING_SHUTDOWN_TIMEOUT, RecordingControl, spawn_recording};
@@ -168,6 +174,78 @@ pub fn execute_document_texture(
         key,
         color_image: document_color_image(&pixels, preview, max_side),
     });
+}
+
+/// Convert one layer's pixels for the GPU texture cache and report the result.
+pub fn execute_layer_texture(
+    window_id: WindowId,
+    layer_id: LayerId,
+    job_id: TextureJobId,
+    pixels: Arc<RgbaImage>,
+    size: [u32; 2],
+    sender: &dyn EventSender,
+) {
+    let color_image = layer_color_image(&pixels, size);
+    sender.send(AppEvent::LayerTextureFinished {
+        window_id,
+        layer_id,
+        job_id,
+        color_image,
+    });
+}
+
+/// Convert one layer texture on a worker thread.
+pub(crate) fn spawn_layer_texture(
+    window_id: WindowId,
+    layer_id: LayerId,
+    job_id: TextureJobId,
+    pixels: Arc<RgbaImage>,
+    size: [u32; 2],
+    proxy: EventLoopProxy<AppEvent>,
+) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name(TEXTURE_THREAD_NAME.to_string())
+        .spawn(move || {
+            execute_layer_texture(window_id, layer_id, job_id, pixels, size, &proxy);
+        })
+        .map(|_| ())
+        .map_err(|err| format!("the layer texture thread could not start: {err}"))
+}
+
+/// Convert one layer's pixels for the `Layers` panel and report the result.
+pub fn execute_layer_thumbnail(
+    window_id: WindowId,
+    layer_id: LayerId,
+    job_id: TextureJobId,
+    pixels: Arc<RgbaImage>,
+    size: [u32; 2],
+    sender: &dyn EventSender,
+) {
+    let color_image = layer_thumbnail_color_image(&pixels, size);
+    sender.send(AppEvent::LayerThumbnailFinished {
+        window_id,
+        layer_id,
+        job_id,
+        color_image,
+    });
+}
+
+/// Convert one layer thumbnail on a worker thread.
+pub(crate) fn spawn_layer_thumbnail(
+    window_id: WindowId,
+    layer_id: LayerId,
+    job_id: TextureJobId,
+    pixels: Arc<RgbaImage>,
+    size: [u32; 2],
+    proxy: EventLoopProxy<AppEvent>,
+) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name(TEXTURE_THREAD_NAME.to_string())
+        .spawn(move || {
+            execute_layer_thumbnail(window_id, layer_id, job_id, pixels, size, &proxy);
+        })
+        .map(|_| ())
+        .map_err(|err| format!("the layer thumbnail thread could not start: {err}"))
 }
 
 /// Name of the thread that converts a document texture.

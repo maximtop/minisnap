@@ -1,4 +1,5 @@
 use egui::Pos2;
+use image::{Rgba, RgbaImage};
 use minisnap_core::document::{Annotation, EditCommand};
 
 use crate::editor_state::{
@@ -18,6 +19,7 @@ use super::super::test_helpers::{
 };
 use super::super::text_edit::inline_text_id;
 use super::super::toolbar::TOOL_BINDINGS;
+use crate::editor_state::SelectedItem;
 
 fn key_release(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key {
@@ -289,6 +291,7 @@ fn test_unmodified_keys_select_tools_and_show_their_options() {
     let mut state = test_state(120, 90);
 
     let bindings = [
+        (egui::Key::V, ToolKind::Select),
         (egui::Key::A, ToolKind::Arrow),
         (egui::Key::R, ToolKind::Rectangle),
         (egui::Key::O, ToolKind::Ellipse),
@@ -1132,7 +1135,7 @@ fn test_backspace_and_delete_remove_selection() {
         let transform = settled_canvas_transform(&ctx, &mut state);
         let midpoint = Pos2::from(transform.image_to_screen([70.0, 40.0]));
         click_canvas_at(&ctx, &mut state, midpoint);
-        assert_eq!(state.selection, Some(0));
+        assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
 
         run_frame(
             &ctx,
@@ -1223,7 +1226,7 @@ fn test_unfocused_delete_removes_selected_text() {
     let mut state = test_state(200, 150);
     let original = test_text([40.0, 50.0], "remove", 0.0);
     add_test_text(&mut state, original.clone());
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     run_frame(&ctx, &mut state, Vec::new());
 
     run_frame(
@@ -1236,4 +1239,150 @@ fn test_unfocused_delete_removes_selected_text() {
     assert_eq!(state.selection, None);
     assert!(state.undo());
     assert_eq!(state.document.annotations, vec![original]);
+}
+
+#[test]
+fn test_l_toggles_the_layers_panel_for_multiple_layers() {
+    let ctx = editor_context();
+    let mut state = test_state(200, 150);
+    state
+        .paste_clipboard_image(RgbaImage::from_pixel(20, 10, Rgba([1, 2, 3, 255])))
+        .expect("the layer is pasted");
+    assert!(state.layers_panel_open, "the paste opens the panel");
+
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![key_event(egui::Key::L, egui::Modifiers::default())],
+    );
+    assert!(!state.layers_panel_open, "L collapses the panel");
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![key_release(egui::Key::L, egui::Modifiers::default())],
+    );
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![key_event(egui::Key::L, egui::Modifiers::default())],
+    );
+    assert!(state.layers_panel_open, "L opens it again");
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![egui::Event::Key {
+            key: egui::Key::L,
+            physical_key: None,
+            pressed: true,
+            repeat: true,
+            modifiers: egui::Modifiers::default(),
+        }],
+    );
+    assert!(
+        state.layers_panel_open,
+        "a held L does not toggle the panel again"
+    );
+
+    let mut single = test_state(200, 150);
+    let _ = crate::test_support::press_key(&ctx, egui::Key::L, |ctx| {
+        draw_editor_frame(ctx, &mut single)
+    });
+    assert!(
+        !single.layers_panel_open,
+        "one layer has no panel to toggle"
+    );
+}
+
+#[test]
+fn test_command_v_requests_a_paste_outside_text_inputs() {
+    let ctx = editor_context();
+    let mut state = test_state(200, 150);
+
+    let action = run_frame(
+        &ctx,
+        &mut state,
+        vec![key_event(egui::Key::V, command_modifiers())],
+    );
+
+    assert_eq!(action, EditorAction::PasteFromClipboard);
+}
+
+#[test]
+fn test_command_v_pastes_text_inside_text_and_resize_fields() {
+    let ctx = editor_context();
+    let mut state = test_state(200, 150);
+    state.active_tool = ToolKind::Text;
+    state.active_draft = Some(ActiveDraft::Text(TextDraft {
+        placement: TextPlacement::Label {
+            position: [20.0, 20.0],
+            rotation_radians: 0.0,
+        },
+        content: String::new(),
+        editing: None,
+        field_needs_reset: true,
+    }));
+    run_frame(&ctx, &mut state, Vec::new());
+    let _ = crate::test_support::press_key(&ctx, egui::Key::V, |ctx| {
+        draw_editor_frame(ctx, &mut state)
+    });
+    assert!(
+        ctx.memory(|memory| memory.has_focus(inline_text_id())),
+        "the inline text field owns the keyboard"
+    );
+    let action = run_frame(
+        &ctx,
+        &mut state,
+        vec![key_event(egui::Key::V, command_modifiers())],
+    );
+    assert_ne!(
+        action,
+        EditorAction::PasteFromClipboard,
+        "a text field keeps Command-V for pasting text"
+    );
+
+    let resize_ctx = editor_context();
+    let mut resize = test_state(200, 150);
+    resize.open_resize_popover();
+    run_frame(&resize_ctx, &mut resize, Vec::new());
+    resize_ctx.memory_mut(|memory| memory.request_focus(resize_width_input_id()));
+    run_editor(&resize_ctx, &mut resize, Vec::new());
+    assert!(
+        resize_ctx.wants_keyboard_input(),
+        "the resize field owns the keyboard"
+    );
+    let action = run_frame(
+        &resize_ctx,
+        &mut resize,
+        vec![key_event(egui::Key::V, command_modifiers())],
+    );
+    assert_ne!(
+        action,
+        EditorAction::PasteFromClipboard,
+        "a resize field keeps Command-V for pasting text"
+    );
+}
+
+#[test]
+fn test_command_v_requests_a_paste_with_a_toolbar_button_focused() {
+    let ctx = editor_context();
+    let mut state = test_state(200, 150);
+    run_frame(&ctx, &mut state, Vec::new());
+    let id = crate::test_support::widget_id("tool_select").expect("the Select tool is recorded");
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    assert!(
+        !crate::editor_ui::editor_text_field_has_focus(&ctx),
+        "a toolbar button is not an editor text field"
+    );
+
+    let action = run_frame(
+        &ctx,
+        &mut state,
+        vec![key_event(egui::Key::V, command_modifiers())],
+    );
+
+    assert_eq!(
+        action,
+        EditorAction::PasteFromClipboard,
+        "a focused toolbar button must not block the canvas paste"
+    );
 }

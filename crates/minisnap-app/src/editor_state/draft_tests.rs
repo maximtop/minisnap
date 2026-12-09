@@ -4,6 +4,7 @@ use super::super::test_helpers::{
 use super::super::tools::DEFAULT_STROKE_WIDTH;
 use super::super::{DEFAULT_BLUR_STRENGTH, ViewportTransform};
 use super::*;
+use crate::editor_state::SelectedItem;
 
 #[test]
 fn test_canvas_gestures_default_starts_idle() {
@@ -536,7 +537,7 @@ fn test_callout_text_commit_adds_updates_and_removes_one_annotation() {
         other => panic!("expected a callout, got {other:?}"),
     }
 
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     assert!(state.begin_text_edit(0));
     if let Some(ActiveDraft::Text(draft)) = state.active_draft.as_mut() {
         draft.content = "first".to_string();

@@ -7,9 +7,10 @@ use crate::editor_state::{
 };
 use crate::widgets::CROP_HANDLE_OUTLINE;
 
-use super::input::{corner_cursor, release_pointer_pos};
+use super::input::corner_cursor;
 use super::overlay::{canvas_overlay, overlay_frame, overlay_size};
 use super::paint::overlay_color;
+use super::pointer::release_pointer_pos;
 use super::resize::CANCEL_BUTTON_WIDTH;
 
 /// Distance between the crop strip and the canvas bottom when no status shows.

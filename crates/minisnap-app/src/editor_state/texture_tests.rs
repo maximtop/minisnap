@@ -1,6 +1,7 @@
 use super::super::test_helpers::{draft_rect, editor};
 use super::super::{DEFAULT_BLUR_STRENGTH, Grip};
 use super::*;
+use crate::editor_state::SelectedItem;
 
 #[test]
 fn test_deleting_an_effect_undoes_as_an_effect_step() {
@@ -10,7 +11,7 @@ fn test_deleting_an_effect_undoes_as_an_effect_step() {
         strength: 8.0,
     }));
     let after_add = state.texture_key().revision;
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     assert!(state.delete_selection().expect("the delete applies"));
     assert_eq!(state.texture_key().revision, after_add + 1);
     assert!(state.undo());
@@ -25,7 +26,7 @@ fn test_blur_strength_edit_refreshes_the_texture_once() {
         rect: draft_rect([10.0, 10.0], [60.0, 40.0]),
         strength: DEFAULT_BLUR_STRENGTH,
     }));
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     let before = state.texture_key().revision;
 
     state.preview_strength(DEFAULT_BLUR_STRENGTH + 4.0);
@@ -60,7 +61,7 @@ fn test_stationary_selection_press_keeps_the_effect_in_the_raster() {
         rect: draft_rect([10.0, 10.0], [60.0, 40.0]),
         strength: DEFAULT_BLUR_STRENGTH,
     }));
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.begin_annotation_drag(Grip::Body, [20.0, 20.0]);
 
     assert_eq!(
@@ -93,16 +94,16 @@ fn test_effect_identity_survives_deleting_earlier_vector_ink() {
         rect: draft_rect([70.0, 50.0], [120.0, 90.0]),
     }));
 
-    state.selection = Some(1);
+    state.selection = Some(SelectedItem::Annotation(1));
     state.begin_annotation_drag(Grip::Body, [20.0, 20.0]);
     state.mark_annotation_drag_travelled();
     assert_eq!(state.texture_key().omitted_effect, Some(0));
     state.cancel_annotation_edit();
 
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     assert!(state.delete_selection().expect("the arrow is removed"));
 
-    state.selection = Some(1);
+    state.selection = Some(SelectedItem::Annotation(1));
     state.begin_annotation_drag(Grip::Body, [80.0, 60.0]);
     state.mark_annotation_drag_travelled();
     assert_eq!(
@@ -123,7 +124,7 @@ fn test_deleting_an_effect_clears_the_pending_outline() {
         assert!(state.commit_annotation(Annotation::Spotlight { rect }));
     }
 
-    state.selection = Some(1);
+    state.selection = Some(SelectedItem::Annotation(1));
     state.begin_annotation_drag(Grip::Body, [70.0, 70.0]);
     state.mark_annotation_drag_travelled();
     state.update_annotation_drag([72.0, 71.0], false);
@@ -132,7 +133,7 @@ fn test_deleting_an_effect_clears_the_pending_outline() {
         .expect("the moved spotlight commits");
     assert_eq!(state.pending_effect(), Some(1));
 
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     assert!(
         state
             .delete_selection()

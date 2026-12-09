@@ -8,6 +8,7 @@ use super::super::test_helpers::{
 #[cfg(feature = "gdrive")]
 use super::super::upload::gdrive_public_link_for_content;
 use super::*;
+use crate::document_texture::EditorTextures;
 use crate::prefs_state::HostKeyPromptState;
 
 #[test]
@@ -40,7 +41,7 @@ fn test_zoom_shortcuts_scale_only_the_editor_image() {
                     draw_content(
                         ctx,
                         &mut content,
-                        egui::TextureId::Managed(0),
+                        &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                         1.0,
                         UploadDestination::Sftp,
                         None,
@@ -145,7 +146,7 @@ fn test_host_key_buttons_answer_the_waiting_request_once() {
                     draw_content(
                         ctx,
                         &mut content,
-                        egui::TextureId::Managed(0),
+                        &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                         1.0,
                         UploadDestination::Sftp,
                         None,
@@ -167,7 +168,7 @@ fn test_host_key_buttons_answer_the_waiting_request_once() {
                 draw_content(
                     ctx,
                     &mut content,
-                    egui::TextureId::Managed(0),
+                    &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                     1.0,
                     UploadDestination::Sftp,
                     None,
@@ -275,7 +276,7 @@ fn test_upload_selection_reaches_open_and_new_editors() {
             draw_content(
                 ctx,
                 &mut first,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 host.upload_destination,
                 None,
@@ -286,7 +287,7 @@ fn test_upload_selection_reaches_open_and_new_editors() {
             draw_content(
                 ctx,
                 &mut first,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 host.upload_destination,
                 None,
@@ -297,7 +298,7 @@ fn test_upload_selection_reaches_open_and_new_editors() {
             draw_content(
                 ctx,
                 &mut first,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 host.upload_destination,
                 None,
@@ -315,7 +316,7 @@ fn test_upload_selection_reaches_open_and_new_editors() {
                 draw_content(
                     ctx,
                     &mut first,
-                    egui::TextureId::Managed(0),
+                    &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                     2.0,
                     host.upload_destination,
                     None,
@@ -334,7 +335,7 @@ fn test_upload_selection_reaches_open_and_new_editors() {
             draw_content(
                 ctx,
                 &mut second,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 host.upload_destination,
                 None,
@@ -348,7 +349,7 @@ fn test_upload_selection_reaches_open_and_new_editors() {
             draw_content(
                 ctx,
                 &mut third,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 host.upload_destination,
                 None,

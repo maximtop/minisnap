@@ -12,6 +12,7 @@ use super::super::test_helpers::{
     text_centre,
 };
 use super::super::text_edit::inline_text_id;
+use crate::editor_state::SelectedItem;
 
 #[test]
 fn test_escape_while_the_primary_is_held_does_not_revive_the_shape_draft() {
@@ -214,7 +215,7 @@ fn test_focus_loss_interrupt_reverts_an_annotation_move() {
     );
     assert_eq!(
         state.selection,
-        Some(0),
+        Some(SelectedItem::Annotation(0)),
         "the interrupt keeps the annotation selected"
     );
 }
@@ -344,7 +345,7 @@ fn test_resize_dismissal_click_does_not_complete_a_double_click() {
     );
     assert_eq!(
         state.selection,
-        Some(0),
+        Some(SelectedItem::Annotation(0)),
         "the label must be selected as a single click would"
     );
 }
@@ -428,7 +429,7 @@ fn test_resize_dismissal_then_slow_click_does_not_block_a_later_double_click() {
         !matches!(state.active_draft, Some(ActiveDraft::Text(_))),
         "a slow click must not open the editor"
     );
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
 
     run_frame_at_time(
         &ctx,
@@ -455,7 +456,7 @@ fn test_interrupt_marks_the_size_slider_stale_until_the_next_press() {
         &mut state,
         test_arrow([20.0, 40.0], [120.0, 40.0], swatch_ink("Red"), 4.0),
     );
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     run_frame(&ctx, &mut state, Vec::new());
     let slider = crate::test_support::widget_rect("size_slider").expect("the slider is recorded");
     let press = egui::pos2(slider.right(), slider.center().y);

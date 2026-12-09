@@ -5,6 +5,7 @@ use minisnap_core::notify::MockNotifier;
 
 use super::super::test_doubles::{MockCapture, RecordingSender, Reply, sample_image};
 use super::*;
+use crate::editor_state::EditorInstanceId;
 
 #[test]
 fn test_execute_capture_reports_every_outcome_through_capture_finished() {
@@ -397,7 +398,7 @@ impl ClipboardBackend for FailingImageClipboard {
 }
 
 #[test]
-fn test_snapshot_for_export_copies_base_image_and_annotations_independently() {
+fn test_snapshot_for_export_shares_layer_pixels_and_copies_annotations() {
     let mut document = ImageDocument::new(RgbaImage::from_pixel(6, 4, Rgba([10, 20, 30, 255])));
     document
         .apply(EditCommand::AddAnnotation(Annotation::Text {
@@ -410,19 +411,28 @@ fn test_snapshot_for_export_copies_base_image_and_annotations_independently() {
         .expect("the annotation is added");
 
     let snapshot = snapshot_for_export(&document);
-    assert_eq!(snapshot.base_image, document.base_image);
-    assert_eq!(snapshot.annotations, document.annotations);
-    assert_ne!(
-        snapshot.base_image.as_raw().as_ptr(),
-        document.base_image.as_raw().as_ptr(),
-        "the snapshot must own its pixel buffer"
+    assert_eq!(snapshot.layers().len(), document.layers().len());
+    for (saved, live) in snapshot.layers().iter().zip(document.layers()) {
+        assert_eq!(saved.id, live.id);
+        assert_eq!(saved.rect, live.rect);
+        assert_eq!(saved.pixels, live.pixels);
+        assert_eq!(
+            std::sync::Arc::as_ptr(&saved.pixels),
+            std::sync::Arc::as_ptr(&live.pixels),
+            "the snapshot must share the immutable pixel buffers"
+        );
+    }
+    assert_eq!(
+        [snapshot.width(), snapshot.height()],
+        [document.width(), document.height()]
     );
+    assert_eq!(snapshot.annotations, document.annotations);
 
-    document
-        .base_image
-        .put_pixel(0, 0, Rgba([255, 255, 255, 255]));
     document.annotations.clear();
-    assert_eq!(snapshot.base_image.get_pixel(0, 0).0, [10, 20, 30, 255]);
+    assert_eq!(
+        snapshot.layers()[0].pixels.get_pixel(0, 0).0,
+        [10, 20, 30, 255]
+    );
     assert_eq!(snapshot.annotations.len(), 1);
 }
 
@@ -484,4 +494,120 @@ fn test_snapshot_for_export_keeps_the_frozen_ink_layer() {
         flatten_document(&snapshot).expect("flattening the snapshot succeeds"),
         flatten_document(&document).expect("flattening the document succeeds")
     );
+}
+
+#[test]
+fn test_execute_clipboard_paste_sends_image_for_target_window() {
+    let clipboard = MockClipboard::new();
+    clipboard.set_image(Some(sample_image()));
+    let notifier = MockNotifier::new();
+    let sender = RecordingSender::default();
+    let window_id = WindowId::dummy();
+    let instance_id = EditorInstanceId::next();
+
+    execute_clipboard_paste(window_id, instance_id, &clipboard, &notifier, &sender);
+
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::ClipboardPasteFinished {
+            window_id: event_window,
+            instance_id: event_instance,
+            image: Some(image),
+        } => {
+            assert_eq!(*event_window, window_id);
+            assert_eq!(*event_instance, instance_id);
+            assert_eq!(image.dimensions(), (3, 2));
+        }
+        other => panic!("expected a paste result, got {other:?}"),
+    }
+    assert!(notifier.sent().is_empty());
+}
+
+#[test]
+fn test_execute_clipboard_paste_downscales_oversized_image() {
+    let clipboard = MockClipboard::new();
+    clipboard.set_image(Some(RgbaImage::from_pixel(2, 20000, Rgba([1, 2, 3, 255]))));
+    let notifier = MockNotifier::new();
+    let sender = RecordingSender::default();
+
+    execute_clipboard_paste(
+        WindowId::dummy(),
+        EditorInstanceId::next(),
+        &clipboard,
+        &notifier,
+        &sender,
+    );
+
+    let events = sender.take();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::ClipboardPasteFinished {
+            image: Some(image), ..
+        } => assert_eq!(image.dimensions(), (2, 16384)),
+        other => panic!("expected a downscaled paste result, got {other:?}"),
+    }
+    let sent = notifier.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].1,
+        "Image was larger than 16384 px and was scaled down to 2 × 16384 px"
+    );
+}
+
+#[test]
+fn test_execute_clipboard_paste_emits_none_silently_on_empty_or_error() {
+    let notifier = MockNotifier::new();
+    let sender = RecordingSender::default();
+    let window_id = WindowId::dummy();
+    let instance_id = EditorInstanceId::next();
+
+    let empty = MockClipboard::new();
+    execute_clipboard_paste(window_id, instance_id, &empty, &notifier, &sender);
+    assert!(
+        matches!(
+            sender.take().as_slice(),
+            [AppEvent::ClipboardPasteFinished { window_id: event_window, instance_id: event_instance, image: None }]
+                if *event_window == window_id && *event_instance == instance_id
+        ),
+        "an empty clipboard must report a silent empty paste"
+    );
+
+    execute_clipboard_paste(
+        window_id,
+        instance_id,
+        &FailingReadClipboard,
+        &notifier,
+        &sender,
+    );
+    assert!(
+        matches!(
+            sender.take().as_slice(),
+            [AppEvent::ClipboardPasteFinished { image: None, .. }]
+        ),
+        "a failed read must report a silent empty paste"
+    );
+    assert!(
+        notifier.sent().is_empty(),
+        "a paste with no image must show no notice"
+    );
+}
+
+/// Clipboard whose image read fails.
+struct FailingReadClipboard;
+
+impl ClipboardBackend for FailingReadClipboard {
+    fn read_image(&self) -> Result<Option<RgbaImage>, ClipboardError> {
+        Err(ClipboardError::Backend(
+            "the pasteboard is locked".to_string(),
+        ))
+    }
+
+    fn write_image(&self, _image: &RgbaImage) -> Result<(), ClipboardError> {
+        Ok(())
+    }
+
+    fn write_text(&self, _text: &str) -> Result<(), ClipboardError> {
+        Ok(())
+    }
 }

@@ -27,6 +27,15 @@ const TEXT_EDGE_RING_STEPS: usize = 16;
 /// Screen radius of a selected annotation's handle.
 const SELECTION_HANDLE_RADIUS: f32 = 5.0;
 
+/// Screen width of the frame around the selected image layer.
+const SELECTION_LAYER_FRAME_WIDTH: f32 = 1.5;
+
+/// Screen side of a selected layer's corner handle.
+const SELECTION_LAYER_HANDLE_SIZE: f32 = 9.0;
+
+/// Corner radius of a selected layer's corner handle.
+const SELECTION_LAYER_HANDLE_RADIUS: f32 = 2.0;
+
 /// Width of the outline around a selected annotation's handle.
 const SELECTION_HANDLE_OUTLINE_WIDTH: f32 = 1.5;
 
@@ -317,7 +326,7 @@ pub(super) fn paint_selection_handles(
     state: &EditorState,
     transform: &ViewportTransform,
 ) {
-    let Some(index) = state.selection else {
+    let Some(index) = state.selected_annotation_index() else {
         return;
     };
     let Some(annotation) = state.displayed_annotation(index) else {
@@ -348,6 +357,53 @@ pub(super) fn paint_selection_handles(
             center,
             SELECTION_HANDLE_RADIUS,
             Stroke::new(SELECTION_HANDLE_OUTLINE_WIDTH, outline),
+        );
+    }
+}
+
+/// Paint the accent frame and corner handles of the selected image layer.
+pub(super) fn paint_layer_selection(
+    painter: &egui::Painter,
+    state: &EditorState,
+    transform: &ViewportTransform,
+) {
+    let Some(id) = state.selected_layer_id() else {
+        return;
+    };
+    let Some(layer) = state.document.layer_by_id(id) else {
+        return;
+    };
+    if !layer.visible {
+        return;
+    }
+    let Some(rect) = state.displayed_layer_rect(id) else {
+        return;
+    };
+
+    let accent = crate::theme::tokens(painter.ctx()).accent;
+    let points: Vec<Pos2> = rect
+        .corners()
+        .iter()
+        .map(|point| Pos2::from(transform.image_to_screen(*point)))
+        .collect();
+    painter.add(Shape::closed_line(
+        points,
+        Stroke::new(SELECTION_LAYER_FRAME_WIDTH, accent),
+    ));
+
+    let fill = overlay_color(SELECTION_HANDLE_FILL);
+    for point in rect.corners() {
+        let center = Pos2::from(transform.image_to_screen(point));
+        painter.rect_filled(
+            Rect::from_center_size(center, Vec2::splat(SELECTION_LAYER_HANDLE_SIZE)),
+            SELECTION_LAYER_HANDLE_RADIUS,
+            fill,
+        );
+        painter.rect_stroke(
+            Rect::from_center_size(center, Vec2::splat(SELECTION_LAYER_HANDLE_SIZE)),
+            SELECTION_LAYER_HANDLE_RADIUS,
+            Stroke::new(SELECTION_HANDLE_OUTLINE_WIDTH, accent),
+            egui::StrokeKind::Outside,
         );
     }
 }
@@ -402,7 +458,8 @@ pub(super) fn paint_active_draft(
                     true,
                 ),
                 ToolKind::Blur => paint_effect_outline(painter, transform, draft.rect),
-                ToolKind::Arrow
+                ToolKind::Select
+                | ToolKind::Arrow
                 | ToolKind::Highlight
                 | ToolKind::Text
                 | ToolKind::Callout
@@ -467,7 +524,11 @@ pub(super) fn paint_active_draft(
             }
         }
         Some(ActiveDraft::Crop { .. })
-        | Some(ActiveDraft::AnnotationDrag { .. } | ActiveDraft::SizeEdit { .. })
+        | Some(
+            ActiveDraft::AnnotationDrag { .. }
+            | ActiveDraft::SizeEdit { .. }
+            | ActiveDraft::LayerDrag { .. },
+        )
         | None => {}
     }
 }

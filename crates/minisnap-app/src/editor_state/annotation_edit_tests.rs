@@ -3,6 +3,7 @@ use super::super::test_helpers::{
 };
 use super::super::{ArrowDraft, Corner, CropDraft, CropDrag, HighlightDraft, ToolKind};
 use super::*;
+use crate::editor_state::SelectedItem;
 
 fn arrow_at(state: &EditorState, index: usize) -> (Annotation, [f32; 2], [f32; 2]) {
     let annotation = state
@@ -28,27 +29,27 @@ fn test_select_at_prefers_visible_handles_then_topmost_body() {
     assert_eq!(state.selection, None, "an empty press clears the selection");
 
     assert_eq!(state.select_at([50.0, 10.0], 2.0, 1.0), Some(Grip::Body));
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
 
     assert_eq!(
         state.select_at([10.0, 10.0], 2.0, 1.0),
         Some(Grip::ArrowStart),
         "a press on a visible handle takes the handle before the body"
     );
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
 
     assert_eq!(
         state.select_at([90.0, 10.0], 2.0, 1.0),
         Some(Grip::ArrowEnd)
     );
-    assert_eq!(state.selection, Some(0));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(0)));
 
     assert_eq!(
         state.select_at([50.0, 60.0], 2.0, 1.0),
         Some(Grip::Body),
         "a press on another arrow selects the topmost body"
     );
-    assert_eq!(state.selection, Some(1));
+    assert_eq!(state.selection, Some(SelectedItem::Annotation(1)));
 
     let mut overlapping = editor_with_annotations(vec![
         arrow([10.0, 10.0], [90.0, 10.0]),
@@ -58,13 +59,13 @@ fn test_select_at_prefers_visible_handles_then_topmost_body() {
         overlapping.select_at([10.0, 10.0], 2.0, 1.0),
         Some(Grip::ArrowStart)
     );
-    assert_eq!(overlapping.selection, Some(0));
+    assert_eq!(overlapping.selection, Some(SelectedItem::Annotation(0)));
     assert_eq!(
         overlapping.select_at([50.0, 10.0], 2.0, 1.0),
         Some(Grip::Body),
         "the selected body must not outrank an arrow painted over it"
     );
-    assert_eq!(overlapping.selection, Some(1));
+    assert_eq!(overlapping.selection, Some(SelectedItem::Annotation(1)));
 
     let mut short = editor_with_annotations(vec![arrow([50.0, 50.0], [50.5, 50.0])]);
     assert_eq!(
@@ -108,7 +109,7 @@ fn test_each_arrow_grip_commits_one_undo_step() {
 
     for (grip, anchor, moves, expected_start, expected_end) in cases {
         let mut state = editor_with_annotations(vec![original.clone()]);
-        state.selection = Some(0);
+        state.selection = Some(SelectedItem::Annotation(0));
         state.begin_annotation_drag(grip, anchor);
         for point in moves {
             state.update_annotation_drag(point, false);
@@ -138,7 +139,7 @@ fn test_cancelled_and_unchanged_drags_preserve_history() {
     let original = arrow([20.0, 40.0], [80.0, 40.0]);
 
     let mut stationary = editor_with_annotations(vec![original.clone()]);
-    stationary.selection = Some(0);
+    stationary.selection = Some(SelectedItem::Annotation(0));
     stationary.begin_annotation_drag(Grip::Body, [50.0, 40.0]);
     assert!(
         !stationary
@@ -149,7 +150,7 @@ fn test_cancelled_and_unchanged_drags_preserve_history() {
     assert_eq!(stationary.document.annotations, vec![original.clone()]);
 
     let mut out_and_back = editor_with_annotations(vec![original.clone()]);
-    out_and_back.selection = Some(0);
+    out_and_back.selection = Some(SelectedItem::Annotation(0));
     out_and_back.begin_annotation_drag(Grip::Body, [50.0, 40.0]);
     out_and_back.update_annotation_drag([70.0, 55.0], false);
     out_and_back.update_annotation_drag([50.0, 40.0], false);
@@ -162,7 +163,7 @@ fn test_cancelled_and_unchanged_drags_preserve_history() {
     assert_eq!(out_and_back.document.annotations, vec![original.clone()]);
 
     let mut cancelled = editor_with_annotations(vec![original.clone()]);
-    cancelled.selection = Some(0);
+    cancelled.selection = Some(SelectedItem::Annotation(0));
     cancelled.begin_annotation_drag(Grip::ArrowEnd, [80.0, 40.0]);
     cancelled.update_annotation_drag([120.0, 80.0], false);
     cancelled.cancel_annotation_edit();
@@ -171,7 +172,7 @@ fn test_cancelled_and_unchanged_drags_preserve_history() {
     assert_eq!(cancelled.document.annotations, vec![original]);
     assert_eq!(
         cancelled.selection,
-        Some(0),
+        Some(SelectedItem::Annotation(0)),
         "cancelling keeps the selection"
     );
 }
@@ -182,7 +183,7 @@ fn test_handle_drag_onto_the_other_end_keeps_the_original() {
 
     for end in [[10.0, 10.0], [10.5, 10.0]] {
         let mut state = editor_with_annotations(vec![original.clone()]);
-        state.selection = Some(0);
+        state.selection = Some(SelectedItem::Annotation(0));
         state.begin_annotation_drag(Grip::ArrowEnd, [90.0, 10.0]);
         state.update_annotation_drag(end, false);
 
@@ -197,7 +198,11 @@ fn test_handle_drag_onto_the_other_end_keeps_the_original() {
             !state.document.can_undo(),
             "the short drag adds no undo step"
         );
-        assert_eq!(state.selection, Some(0), "the arrow stays selected");
+        assert_eq!(
+            state.selection,
+            Some(SelectedItem::Annotation(0)),
+            "the arrow stays selected"
+        );
     }
 }
 
@@ -206,7 +211,7 @@ fn test_delete_undo_restores_arrow() {
     let first = arrow([10.0, 10.0], [90.0, 10.0]);
     let second = arrow([20.0, 60.0], [80.0, 60.0]);
     let mut state = editor_with_annotations(vec![first.clone(), second.clone()]);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
 
     assert!(
         state
@@ -233,12 +238,12 @@ fn test_delete_undo_restores_arrow() {
 #[test]
 fn test_selection_clears_on_editor_transitions() {
     let mut empty_press = editor_with_annotations(vec![arrow([10.0, 10.0], [90.0, 10.0])]);
-    empty_press.selection = Some(0);
+    empty_press.selection = Some(SelectedItem::Annotation(0));
     assert_eq!(empty_press.select_at([150.0, 120.0], 2.0, 1.0), None);
     assert_eq!(empty_press.selection, None);
 
     let mut deleted = editor_with_annotations(vec![arrow([10.0, 10.0], [90.0, 10.0])]);
-    deleted.selection = Some(0);
+    deleted.selection = Some(SelectedItem::Annotation(0));
     assert!(
         deleted
             .delete_selection()
@@ -247,17 +252,17 @@ fn test_selection_clears_on_editor_transitions() {
     assert_eq!(deleted.selection, None);
 
     let mut tool = editor_with_annotations(vec![arrow([10.0, 10.0], [90.0, 10.0])]);
-    tool.selection = Some(0);
+    tool.selection = Some(SelectedItem::Annotation(0));
     tool.select_tool(ToolKind::Highlight);
     assert_eq!(tool.selection, None);
 
     let mut resize_tool = editor_with_annotations(vec![arrow([10.0, 10.0], [90.0, 10.0])]);
-    resize_tool.selection = Some(0);
+    resize_tool.selection = Some(SelectedItem::Annotation(0));
     resize_tool.select_tool(ToolKind::Resize);
     assert_eq!(resize_tool.selection, None);
 
     let mut popover = editor_with_annotations(vec![arrow([10.0, 10.0], [90.0, 10.0])]);
-    popover.selection = Some(0);
+    popover.selection = Some(SelectedItem::Annotation(0));
     popover.open_resize_popover();
     assert_eq!(popover.selection, None);
 
@@ -269,14 +274,14 @@ fn test_selection_clears_on_editor_transitions() {
             [40.0, 40.0],
         )))
         .expect("the second arrow is added");
-    history.selection = Some(0);
+    history.selection = Some(SelectedItem::Annotation(0));
     assert!(history.undo());
     assert_eq!(history.selection, None, "undo clears the selection");
     assert!(history.redo());
     assert_eq!(history.selection, None, "redo clears the selection");
 
     let mut crop = editor_with_annotations(vec![arrow([10.0, 10.0], [90.0, 10.0])]);
-    crop.selection = Some(0);
+    crop.selection = Some(SelectedItem::Annotation(0));
     crop.active_draft = Some(ActiveDraft::Crop {
         draft: CropDraft {
             anchor: [0.0, 0.0],
@@ -289,12 +294,12 @@ fn test_selection_clears_on_editor_transitions() {
 
     let mut resize = editor_with_annotations(vec![arrow([10.0, 10.0], [90.0, 10.0])]);
     resize.open_resize_popover();
-    resize.selection = Some(0);
+    resize.selection = Some(SelectedItem::Annotation(0));
     resize.apply_resize().expect("the resize succeeds");
     assert_eq!(resize.selection, None);
 
     let mut escape = editor_with_annotations(vec![arrow([10.0, 10.0], [90.0, 10.0])]);
-    escape.selection = Some(0);
+    escape.selection = Some(SelectedItem::Annotation(0));
     escape.clear_selection();
     assert_eq!(escape.selection, None);
 }
@@ -320,7 +325,7 @@ fn text_centre(annotation: &Annotation) -> [f32; 2] {
 fn test_text_body_drag_moves_only_position() {
     let original = text_annotation([20.0, 30.0], "drag me", 0.4);
     let mut state = editor_with_annotations(vec![original.clone()]);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.begin_annotation_drag(Grip::Body, [30.0, 40.0]);
     state.update_annotation_drag([35.0, 55.0], false);
     state.update_annotation_drag([50.0, 60.0], false);
@@ -346,7 +351,7 @@ fn test_rotation_drag_preserves_press_offset_and_shift_snaps_to_fifteen_degrees(
     let handle = EditorState::text_rotation_handle(&original, 1.0)
         .expect("a text label exposes a rotation handle");
     let mut state = editor_with_annotations(vec![original.clone()]);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.begin_annotation_drag(Grip::TextRotate, handle);
 
     // Every update starts from the original and the press anchor, so moving
@@ -381,7 +386,7 @@ fn test_rotation_drag_preserves_press_offset_and_shift_snaps_to_fifteen_degrees(
     );
 
     let mut snapped = editor_with_annotations(vec![original.clone()]);
-    snapped.selection = Some(0);
+    snapped.selection = Some(SelectedItem::Annotation(0));
     snapped.begin_annotation_drag(Grip::TextRotate, handle);
     let target = -70.0_f32.to_radians();
     snapped.update_annotation_drag(
@@ -421,13 +426,17 @@ fn test_cancelled_rotation_restores_original_without_history() {
     let handle = EditorState::text_rotation_handle(&original, 1.0)
         .expect("a text label exposes a rotation handle");
     let mut state = editor_with_annotations(vec![original.clone()]);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.begin_annotation_drag(Grip::TextRotate, handle);
     state.update_annotation_drag([centre[0] + 80.0, centre[1] + 80.0], false);
     state.cancel_annotation_edit();
 
     assert!(state.active_draft.is_none());
-    assert_eq!(state.selection, Some(0), "cancelling keeps the selection");
+    assert_eq!(
+        state.selection,
+        Some(SelectedItem::Annotation(0)),
+        "cancelling keeps the selection"
+    );
     assert_eq!(state.document.annotations, vec![original]);
     assert!(
         !state.document.can_undo(),
@@ -503,7 +512,7 @@ fn test_interrupt_canvas_gesture_keeps_crop_selection_and_text_draft() {
     );
 
     let mut drag_state = editor_with_annotations(vec![arrow([20.0, 40.0], [80.0, 40.0])]);
-    drag_state.selection = Some(0);
+    drag_state.selection = Some(SelectedItem::Annotation(0));
     drag_state.begin_annotation_drag(Grip::Body, [50.0, 40.0]);
     drag_state.update_annotation_drag([70.0, 55.0], false);
     drag_state.interrupt_canvas_gesture();
@@ -513,7 +522,7 @@ fn test_interrupt_canvas_gesture_keeps_crop_selection_and_text_draft() {
     );
     assert_eq!(
         drag_state.selection,
-        Some(0),
+        Some(SelectedItem::Annotation(0)),
         "the interrupt keeps the selection of the reverted annotation"
     );
     assert_eq!(
@@ -523,7 +532,7 @@ fn test_interrupt_canvas_gesture_keeps_crop_selection_and_text_draft() {
     );
 
     let mut size_state = editor_with_annotations(vec![arrow([20.0, 40.0], [80.0, 40.0])]);
-    size_state.selection = Some(0);
+    size_state.selection = Some(SelectedItem::Annotation(0));
     size_state.active_draft = Some(ActiveDraft::SizeEdit {
         index: 0,
         original: arrow([20.0, 40.0], [80.0, 40.0]),
@@ -534,7 +543,7 @@ fn test_interrupt_canvas_gesture_keeps_crop_selection_and_text_draft() {
         size_state.active_draft.is_none(),
         "the interrupt reverts a size preview"
     );
-    assert_eq!(size_state.selection, Some(0));
+    assert_eq!(size_state.selection, Some(SelectedItem::Annotation(0)));
 }
 
 #[test]
@@ -640,7 +649,7 @@ fn test_corner_resize_crosses_the_fixed_corner_and_shift_squares() {
         stroke_width: 4.0,
         filled: false,
     }));
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.begin_annotation_drag(Grip::Corner(Corner::BottomRight), [50.0, 30.0]);
     state.update_annotation_drag([20.0, 25.0], false);
     assert!(state.finish_annotation_edit().expect("the resize applies"));
@@ -682,7 +691,7 @@ fn test_callout_body_moves_both_points_and_the_head_grip_snaps() {
         color: [0, 0, 0, 255],
         font_size: 20.0,
     }));
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.begin_annotation_drag(Grip::Body, [100.0, 70.0]);
     state.update_annotation_drag([110.0, 75.0], false);
     state.finish_annotation_edit().expect("the move applies");
@@ -724,7 +733,7 @@ fn test_many_move_events_make_one_undo_step_and_a_no_op_adds_none() {
         stroke_width: 4.0,
         filled: true,
     }));
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.begin_annotation_drag(Grip::Body, [30.0, 30.0]);
     for step in 1..20 {
         state.update_annotation_drag([30.0 + step as f32, 30.0], false);
@@ -752,7 +761,7 @@ fn test_moving_an_effect_fully_into_the_margin_restores_the_original() {
     let mut state = editor(120, 90);
     let original = draft_rect([10.0, 10.0], [50.0, 40.0]);
     assert!(state.commit_annotation(Annotation::Spotlight { rect: original }));
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     state.begin_annotation_drag(Grip::Body, [20.0, 20.0]);
     state.update_annotation_drag([-80.0, -70.0], false);
 

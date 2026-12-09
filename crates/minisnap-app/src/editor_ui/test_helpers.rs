@@ -9,6 +9,8 @@ use crate::editor_state::{
 };
 
 use super::fonts::configure_egui_fonts;
+use crate::document_texture::EditorTextures;
+
 use super::{EditorAction, draw_editor_ui};
 
 pub(super) fn test_state(width: u32, height: u32) -> EditorState {
@@ -73,7 +75,7 @@ pub(super) fn run_frame_with_modifiers(
         action = draw_editor_ui(
             ctx,
             state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
         );
@@ -107,7 +109,7 @@ pub(super) fn run_frame_at_time(
         action = draw_editor_ui(
             ctx,
             state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
         );
@@ -192,7 +194,7 @@ pub(super) fn draw_editor_frame(ctx: &egui::Context, state: &mut EditorState) ->
     draw_editor_ui(
         ctx,
         state,
-        egui::TextureId::Managed(0),
+        &EditorTextures::placeholder(egui::TextureId::Managed(0)),
         2.0,
         UploadDestination::Sftp,
     )

@@ -3,7 +3,7 @@ use egui::{Pos2, Rect, Sense, Vec2};
 use crate::editor_state::EditorState;
 use crate::icons::Icon;
 
-use super::input::press_pointer_pos;
+use super::pointer::press_pointer_pos;
 
 pub(super) fn resize_width_input_id() -> egui::Id {
     egui::Id::new("minisnap_resize_width")

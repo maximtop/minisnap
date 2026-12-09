@@ -95,6 +95,12 @@ impl ApplicationHandler<AppEvent> for AppState {
             if let Some(conversion) = conversion {
                 self.start_texture_conversion(window_id, conversion);
             }
+            for conversion in self.window_host.take_layer_texture_conversions(window_id) {
+                self.start_layer_texture_conversion(window_id, conversion);
+            }
+            for conversion in self.window_host.take_layer_thumbnail_conversions(window_id) {
+                self.start_layer_thumbnail_conversion(window_id, conversion);
+            }
         }
     }
 
@@ -154,6 +160,25 @@ impl ApplicationHandler<AppEvent> for AppState {
                 self.busy.finish_clipboard_read();
                 if let Some(image) = image {
                     drop(self.open_editor(event_loop, ImageDocument::new(image)));
+                }
+                self.maybe_install_update();
+            }
+            AppEvent::ClipboardPasteFinished {
+                window_id,
+                instance_id,
+                image,
+            } => {
+                self.busy.finish_clipboard_read();
+                if let Some(image) = image
+                    && let Err(err) =
+                        self.window_host
+                            .paste_clipboard_image(window_id, instance_id, image)
+                {
+                    tracing::warn!(
+                        error = %err,
+                        window_id = ?window_id,
+                        "the pasted image could not be added"
+                    );
                 }
                 self.maybe_install_update();
             }
@@ -313,6 +338,42 @@ impl ApplicationHandler<AppEvent> for AppState {
                             "a converted document texture was dropped"
                         );
                     }
+                }
+            }
+            AppEvent::LayerTextureFinished {
+                window_id,
+                layer_id,
+                job_id,
+                color_image,
+            } => {
+                if !self
+                    .window_host
+                    .apply_layer_texture(window_id, layer_id, job_id, color_image)
+                {
+                    tracing::debug!(
+                        window_id = ?window_id,
+                        layer_id = ?layer_id,
+                        job_id = ?job_id,
+                        "a converted layer texture was dropped"
+                    );
+                }
+            }
+            AppEvent::LayerThumbnailFinished {
+                window_id,
+                layer_id,
+                job_id,
+                color_image,
+            } => {
+                if !self
+                    .window_host
+                    .apply_layer_thumbnail(window_id, layer_id, job_id, color_image)
+                {
+                    tracing::debug!(
+                        window_id = ?window_id,
+                        layer_id = ?layer_id,
+                        job_id = ?job_id,
+                        "a converted layer thumbnail was dropped"
+                    );
                 }
             }
             AppEvent::UploadFinished {

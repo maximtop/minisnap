@@ -1,4 +1,5 @@
 use image::{Rgba, RgbaImage};
+use minisnap_core::document::ImageDocument;
 
 use super::test_doubles::{MockCapture, RecordingSender, Reply};
 use super::*;
@@ -10,8 +11,10 @@ fn test_execute_document_texture_reports_the_converted_pixels() {
     let window_id = WindowId::dummy();
     let job_id = TextureJobId::next();
 
+    let document = ImageDocument::new(image);
     let source = TextureSource {
-        base: image,
+        layers: document.layers().to_vec(),
+        canvas_size: [document.width(), document.height()],
         frozen_ink: None,
         effects: Vec::new(),
     };
@@ -54,8 +57,10 @@ fn test_execute_document_texture_downscales_above_the_texture_limit() {
     let image = RgbaImage::from_pixel(2049, 1, Rgba([255, 0, 0, 255]));
     let sender = RecordingSender::default();
 
+    let document = ImageDocument::new(image);
     let source = TextureSource {
-        base: image,
+        layers: document.layers().to_vec(),
+        canvas_size: [document.width(), document.height()],
         frozen_ink: None,
         effects: Vec::new(),
     };

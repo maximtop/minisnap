@@ -1,6 +1,7 @@
 use super::super::test_helpers::{close_point, editor, editor_with_annotations, text_annotation};
 use super::super::{ArrowDraft, CropDraft, CropDrag, HighlightDraft, ToolKind, ViewportTransform};
 use super::*;
+use crate::editor_state::SelectedItem;
 use minisnap_core::document::{Annotation, CropRect, EditCommand};
 
 #[test]
@@ -87,7 +88,7 @@ fn test_undo_commits_open_text_edit_before_undoing() {
     let first = text_annotation([10.0, 10.0], "first", 0.0);
     let second = text_annotation([40.0, 60.0], "second", 0.0);
     let mut state = editor_with_annotations(vec![first, second.clone()]);
-    state.selection = Some(0);
+    state.selection = Some(SelectedItem::Annotation(0));
     assert!(
         state
             .delete_selection()

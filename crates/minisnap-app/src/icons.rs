@@ -8,6 +8,7 @@ use egui::{Color32, Context, Rect, TextureHandle, TextureOptions};
 /// One icon of the app's icon set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
+    Select,
     Arrow,
     Rectangle,
     Ellipse,
@@ -34,11 +35,15 @@ pub enum Icon {
     Warn,
     Play,
     Pause,
+    Layers,
+    Eye,
+    EyeOff,
 }
 
 impl Icon {
     /// Every icon the app embeds, in a fixed order.
-    pub const ALL: [Icon; 26] = [
+    pub const ALL: [Icon; 30] = [
+        Icon::Select,
         Icon::Arrow,
         Icon::Rectangle,
         Icon::Ellipse,
@@ -65,11 +70,15 @@ impl Icon {
         Icon::Warn,
         Icon::Play,
         Icon::Pause,
+        Icon::Layers,
+        Icon::Eye,
+        Icon::EyeOff,
     ];
 
     /// The 40×40 alpha mask rendered from the icon's SVG.
     fn png(self) -> &'static [u8] {
         match self {
+            Icon::Select => include_bytes!("../../../assets/icons/select.png"),
             Icon::Arrow => include_bytes!("../../../assets/icons/arrow.png"),
             Icon::Rectangle => include_bytes!("../../../assets/icons/rectangle.png"),
             Icon::Ellipse => include_bytes!("../../../assets/icons/ellipse.png"),
@@ -96,6 +105,9 @@ impl Icon {
             Icon::Warn => include_bytes!("../../../assets/icons/warn.png"),
             Icon::Play => include_bytes!("../../../assets/icons/play.png"),
             Icon::Pause => include_bytes!("../../../assets/icons/pause.png"),
+            Icon::Layers => include_bytes!("../../../assets/icons/layers.png"),
+            Icon::Eye => include_bytes!("../../../assets/icons/eye.png"),
+            Icon::EyeOff => include_bytes!("../../../assets/icons/eye-off.png"),
         }
     }
 }

@@ -15,6 +15,7 @@ use super::super::test_helpers::{key_event, pointer_button, rect_shapes};
 use super::super::{EditorAction, draw_editor_ui};
 #[cfg(feature = "gdrive")]
 use super::upload_destination_menu_id;
+use crate::document_texture::EditorTextures;
 
 #[cfg(feature = "gdrive")]
 fn destination_key(destination: UploadDestination) -> &'static str {
@@ -62,7 +63,7 @@ fn test_upload_button_dispatches_its_displayed_destination() {
             draw_editor_ui(
                 ctx,
                 &mut state,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 destination,
             )
@@ -73,7 +74,7 @@ fn test_upload_button_dispatches_its_displayed_destination() {
             let _ = draw_editor_ui(
                 ctx,
                 &mut state,
-                egui::TextureId::Managed(0),
+                &EditorTextures::placeholder(egui::TextureId::Managed(0)),
                 2.0,
                 destination,
             );
@@ -90,7 +91,13 @@ fn draw_destination(
     state: &mut EditorState,
     destination: UploadDestination,
 ) -> EditorAction {
-    draw_editor_ui(ctx, state, egui::TextureId::Managed(0), 2.0, destination)
+    draw_editor_ui(
+        ctx,
+        state,
+        &EditorTextures::placeholder(egui::TextureId::Managed(0)),
+        2.0,
+        destination,
+    )
 }
 
 #[cfg(feature = "gdrive")]
@@ -504,7 +511,7 @@ fn test_fit_button_uses_the_canvas_size_not_the_full_window() {
         let _ = draw_editor_ui(
             ctx,
             &mut state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
         );
@@ -513,7 +520,7 @@ fn test_fit_button_uses_the_canvas_size_not_the_full_window() {
         draw_editor_ui(
             ctx,
             &mut state,
-            egui::TextureId::Managed(0),
+            &EditorTextures::placeholder(egui::TextureId::Managed(0)),
             2.0,
             UploadDestination::Sftp,
         )
