@@ -28,7 +28,7 @@ pub(crate) use draft::{
     ActiveDraft, ArrowDraft, BoxDraft, CalloutDraft, Corner, DrawModifiers, Grip, HighlightDraft,
     InlinePointerDrag, LayerGrip, ShapePress, TextDraft, TextPlacement, snap_to_45, square_target,
 };
-pub(crate) use layer_edit::{SelectTarget, SelectedItem};
+pub(crate) use layer_edit::{MIN_LAYERS_FOR_PANEL, SelectTarget, SelectedItem};
 pub(crate) use minisnap_core::document::LayerId;
 use resize::ResizeDraft;
 use status::NewestStatus;
@@ -147,7 +147,7 @@ pub struct EditorState {
 impl EditorState {
     /// Open a document with the remembered styles and Arrow selected.
     pub fn new(document: ImageDocument, defaults: ToolDefaults) -> Self {
-        let layers_panel_open = document.layers().len() >= 2;
+        let layers_panel_open = document.layers().len() >= MIN_LAYERS_FOR_PANEL;
         let last_canvas_size = [document.width() as f32, document.height() as f32];
         let mut state = Self {
             document,

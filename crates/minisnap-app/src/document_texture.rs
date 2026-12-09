@@ -1,8 +1,7 @@
 //! Convert document pixels into the color images egui uploads as a texture.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use image::{Rgba, RgbaImage};
 use minisnap_core::document::{Annotation, ImageLayer, LayerId};

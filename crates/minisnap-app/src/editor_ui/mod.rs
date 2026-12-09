@@ -26,7 +26,7 @@ use text_edit::{focused_text_field, inline_text_id, take_inline_enter_committed}
 use toolbar::draw_toolbar;
 
 use crate::document_texture::EditorTextures;
-use crate::editor_state::{ActiveDraft, EditorState};
+use crate::editor_state::{ActiveDraft, EditorState, MIN_LAYERS_FOR_PANEL};
 
 pub(crate) use fonts::configure_egui_fonts;
 pub(crate) use footer::FOOTER_SINGLE_ROW_WIDTH;
@@ -51,11 +51,7 @@ pub enum EditorAction {
 /// `Context::wants_keyboard_input` is also true for a Tab-focused toolbar
 /// button, which must not block a clipboard paste into the canvas.
 pub(crate) fn editor_text_field_has_focus(ctx: &egui::Context) -> bool {
-    ctx.memory(|memory| {
-        memory.has_focus(inline_text_id())
-            || memory.has_focus(resize::resize_width_input_id())
-            || memory.has_focus(resize::resize_height_input_id())
-    })
+    focused_text_field(ctx).is_some()
 }
 
 /// Per-context flag set when a text field owned the keyboard at the end of a frame.
@@ -93,7 +89,7 @@ pub fn draw_editor_ui(
     let bar_bottom = egui::containers::panel::PanelState::load(ctx, egui::Id::new("toolbar"))
         .map_or_else(|| ctx.available_rect().top(), |panel| panel.rect.bottom());
     draw_action_bar(ctx, state, destination, &mut fit_requested, &mut action);
-    if state.layers_panel_open && state.document.layers().len() >= 2 {
+    if state.layers_panel_open && state.document.layers().len() >= MIN_LAYERS_FOR_PANEL {
         layers::draw_layers_panel(ctx, state, textures);
     } else {
         layers::close_context_menu(ctx);

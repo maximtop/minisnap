@@ -20,6 +20,17 @@ fn button_event(position: egui::Pos2, button: egui::PointerButton, pressed: bool
     }
 }
 
+/// A release of an unmodified key.
+fn key_release(key: egui::Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    }
+}
+
 #[test]
 fn test_layers_panel_hidden_for_one_layer_and_opens_for_two() {
     let ctx = editor_context();
@@ -514,6 +525,7 @@ fn test_closing_the_panel_closes_its_context_menu() {
         vec![key_event(egui::Key::L, egui::Modifiers::default())],
     );
     assert!(!state.layers_panel_open, "L closes the panel");
+    run_frame(&ctx, &mut state, vec![key_release(egui::Key::L)]);
     run_frame(&ctx, &mut state, Vec::new());
     run_frame(
         &ctx,

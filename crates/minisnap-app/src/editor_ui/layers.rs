@@ -110,8 +110,8 @@ struct LayerRow {
 }
 
 /// Static record key for a row position, or `None` past the recorded rows.
-fn row_key(keys: &'static [&'static str; 8], row: usize) -> &'static str {
-    keys[row.min(keys.len() - 1)]
+fn row_key(keys: &'static [&'static str; 8], row: usize) -> Option<&'static str> {
+    keys.get(row).copied()
 }
 
 /// Temporary-memory key of the layer a drag is moving.
@@ -543,7 +543,9 @@ fn draw_layer_row(
         ui.id().with(("layer_row", row)),
         Sense::click_and_drag(),
     );
-    crate::widget_record::record_widget(row_key(&LAYER_ROW_KEYS, row), &row_response);
+    if let Some(key) = row_key(&LAYER_ROW_KEYS, row) {
+        crate::widget_record::record_widget(key, &row_response);
+    }
     let fill = if selected {
         tokens.accent.gamma_multiply(0.22)
     } else if !drag_active && ui.rect_contains_pointer(layout.highlight) {
@@ -606,13 +608,17 @@ fn draw_layer_row(
         "Show layer"
     };
     let eye = row_button(ui, layout.eye, can_toggle, eye_icon, eye_tooltip);
-    crate::widget_record::record_widget(row_key(&LAYER_EYE_KEYS, row), &eye);
+    if let Some(key) = row_key(&LAYER_EYE_KEYS, row) {
+        crate::widget_record::record_widget(key, &eye);
+    }
     if eye.clicked() {
         action = Some(RowAction::Toggle);
     }
 
     let delete = row_button(ui, layout.delete, can_toggle, Icon::X, "Delete layer");
-    crate::widget_record::record_widget(row_key(&LAYER_DELETE_KEYS, row), &delete);
+    if let Some(key) = row_key(&LAYER_DELETE_KEYS, row) {
+        crate::widget_record::record_widget(key, &delete);
+    }
     if delete.clicked() {
         action = Some(RowAction::Remove);
     }

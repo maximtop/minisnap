@@ -132,7 +132,7 @@ pub struct ImageLayer {
     pub name: String,
 }
 
-/// One annotation on the base image.
+/// One annotation on the canvas.
 ///
 /// Most variants draw vector ink above the screenshot. [`Annotation::Blur`] and
 /// [`Annotation::Spotlight`] are different: they change the screenshot pixels
@@ -382,8 +382,8 @@ pub enum HistoryStep {
     /// Only the pixel effects (blur, spotlight dim) changed; the raster the
     /// editor shows must be rebuilt, while the size and the view stay.
     Effects,
-    /// The base image changed without an annotation-growth offset. The editor
-    /// refreshes its crop draft and Resize popover when the size changed.
+    /// A structural edit without a refit shift. The editor refreshes its crop
+    /// draft and Resize popover when the size changed.
     Stationary,
     /// The edit moved the original pixels by this signed image offset. A
     /// right- or bottom-only growth reports `offset: [0, 0]` and still needs
@@ -408,9 +408,9 @@ pub struct AppliedEdit {
 /// Image pixels plus annotations and undo/redo history.
 pub struct ImageDocument {
     /// Image layers, bottom of the stack first.
-    pub layers: Vec<ImageLayer>,
+    layers: Vec<ImageLayer>,
     /// Size of the canvas the layers are composed onto.
-    pub canvas_size: [u32; 2],
+    canvas_size: [u32; 2],
     /// Vector ink frozen into pixels by an earlier crop.
     ///
     /// The layer is canvas-sized and transparent outside the frozen ink, so the
@@ -645,8 +645,6 @@ impl ImageDocument {
         !self.redo_stack.is_empty()
     }
 
-    /// Apply one edit and report whether it changed the size, the padding, or
-    /// the pixels the editor draws as its texture.
     /// Apply one edit and report whether it changed the size, the canvas
     /// offset, or the pixels the editor draws as its texture.
     pub fn apply(&mut self, cmd: EditCommand) -> Result<AppliedEdit, DocumentError> {

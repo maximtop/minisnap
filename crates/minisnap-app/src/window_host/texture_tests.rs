@@ -709,7 +709,7 @@ fn test_texture_source_filters_vector_ink_and_the_omitted_effect() {
 fn test_window_content_exposes_editor_document_only_for_editor_windows() {
     let editor = WindowContent::Editor(Box::new(editor_state(40, 30)));
     let document = document_for_content(&editor).expect("an editor window holds a document");
-    assert_eq!(document.canvas_size, [40, 30]);
+    assert_eq!([document.width(), document.height()], [40, 30]);
 
     let preferences = WindowContent::Preferences(Box::new(prefs_state()));
     assert!(document_for_content(&preferences).is_none());

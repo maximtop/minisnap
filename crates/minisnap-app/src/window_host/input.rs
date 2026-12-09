@@ -337,13 +337,6 @@ pub(super) fn queue_recording_command(
     true
 }
 
-/// Queue an editor `⌘V` as a plain `V` key press and claim the event.
-///
-/// egui-winit turns `⌘V` into a paste event, which the editor cannot tell from
-/// text pasting. Outside a focused text field the editor instead queues the key
-/// press its shortcut handler reads, so the clipboard is read on a worker and
-/// the image becomes a layer. Inside a text field the event passes through, so
-/// the field pastes text.
 /// One keyboard event an editor paste check reads.
 pub(super) struct PasteKey<'a> {
     /// Logical key resolved by winit.
@@ -358,6 +351,14 @@ pub(super) struct PasteKey<'a> {
     pub(super) modifiers: egui::Modifiers,
 }
 
+/// Queue an editor `⌘V` as a plain `V` key press and claim the event.
+///
+/// egui-winit turns `⌘V` into a paste event, which the editor cannot tell from
+/// text pasting. Outside a focused text field the editor instead queues the key
+/// press its shortcut handler reads, so the clipboard is read on a worker and
+/// the image becomes a layer. Inside a text field the event passes through, so
+/// the field pastes text. The queued press keeps the event's modifiers, so it
+/// still carries Command.
 pub(super) fn queue_editor_paste(
     content: &WindowContent,
     ctx: &egui::Context,
@@ -374,9 +375,17 @@ pub(super) fn queue_editor_paste(
     {
         return false;
     }
-    let is_v = matches!(key.logical, Key::Character(text) if text.eq_ignore_ascii_case("v"))
-        || matches!(key.physical, PhysicalKey::Code(KeyCode::KeyV));
-    if !is_v || crate::editor_ui::editor_text_field_has_focus(ctx) {
+    // Resolve the logical key first, like egui-winit, and fall back to the
+    // physical key only when the layout maps it to no recognised letter.
+    let logical = match key.logical {
+        Key::Character(text) => egui::Key::from_name(text.as_str()),
+        Key::Named(_) | Key::Unidentified(_) | Key::Dead(_) => None,
+    };
+    let resolved = logical.or_else(|| match key.physical {
+        PhysicalKey::Code(code) => recording_key(code),
+        PhysicalKey::Unidentified(_) => None,
+    });
+    if resolved != Some(egui::Key::V) || crate::editor_ui::editor_text_field_has_focus(ctx) {
         return false;
     }
 
@@ -443,6 +452,10 @@ impl WindowHost {
         image: RgbaImage,
     ) -> Result<(), DocumentError> {
         let Some(managed) = self.windows.get_mut(&window_id) else {
+            tracing::debug!(
+                window_id = ?window_id,
+                "a clipboard paste result has no window"
+            );
             return Ok(());
         };
         let WindowContent::Editor(state) = &mut managed.content else {

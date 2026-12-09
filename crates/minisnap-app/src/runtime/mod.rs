@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use image::RgbaImage;
-use minisnap_core::document::LayerId;
 
 use minisnap_core::capture::CaptureBackend;
 use minisnap_core::config::VideoFormat;
+use minisnap_core::document::LayerId;
 use winit::event_loop::EventLoopProxy;
 use winit::window::WindowId;
 

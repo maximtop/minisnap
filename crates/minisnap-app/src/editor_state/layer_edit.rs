@@ -13,6 +13,10 @@ use super::{EditorState, ViewportTransform};
 /// Smallest shorter side a layer may keep while it is resized from a corner.
 pub const MIN_LAYER_SIDE: f32 = 16.0;
 
+/// Fewest layers at which the `Layers` panel, its toolbar toggle, and the
+/// trailing history group appear.
+pub(crate) const MIN_LAYERS_FOR_PANEL: usize = 2;
+
 /// The annotation or image layer the editor keeps selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedItem {
@@ -182,6 +186,9 @@ impl EditorState {
         if image.width() == 0 || image.height() == 0 {
             return Ok(());
         }
+        // A label typed while the clipboard read ran is committed as its own
+        // edit before the draft is cleared.
+        self.commit_open_text();
         self.interrupt_canvas_gesture();
         self.active_draft = None;
 
@@ -210,7 +217,9 @@ impl EditorState {
         if let Some(id) = self.document.layers().last().map(|layer| layer.id) {
             self.select_layer(id);
         }
-        self.sync_layers_panel_open();
+        // A paste always leaves at least two layers, so it opens the panel even
+        // when the user collapsed it before.
+        self.layers_panel_open = true;
         Ok(())
     }
 
@@ -306,21 +315,15 @@ impl EditorState {
                 .any(Annotation::is_pixel_effect)
     }
 
-    /// Hide the `Layers` panel when fewer than two layers remain, otherwise
-    /// show it.
-    pub(super) fn sync_layers_panel_open(&mut self) {
-        self.layers_panel_open = self.document.layers().len() >= 2;
-    }
-
     /// Update the panel after an edit that may add or remove layers.
     ///
     /// Only the transition from one layer to two opens it; a user-collapsed
     /// panel stays collapsed while two or more layers remain.
     pub(super) fn sync_layers_panel_after_layer_count_change(&mut self, previous_count: usize) {
         let count = self.document.layers().len();
-        if count < 2 {
+        if count < MIN_LAYERS_FOR_PANEL {
             self.layers_panel_open = false;
-        } else if previous_count < 2 {
+        } else if previous_count < MIN_LAYERS_FOR_PANEL {
             self.layers_panel_open = true;
         }
     }

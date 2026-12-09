@@ -1125,9 +1125,9 @@ pub enum RenderError {
 /// Compose every visible image layer onto transparent pixels of `canvas_size`.
 ///
 /// A single visible layer that fills the canvas at its native pixel size is
-/// copied directly, so single-screenshot rendering keeps its today's speed and
-/// exact pixels. Otherwise each scaled layer is resampled with `Lanczos3` and
-/// blended bottom to top.
+/// copied directly, so a single screenshot is not resampled and keeps its exact
+/// pixels. Otherwise each scaled layer is resampled with `Lanczos3` and blended
+/// bottom to top.
 pub fn compose_layers(layers: &[ImageLayer], canvas_size: [u32; 2]) -> RgbaImage {
     let visible: Vec<&ImageLayer> = layers.iter().filter(|layer| layer.visible).collect();
 
@@ -1159,10 +1159,10 @@ pub(crate) fn layer_fills_canvas(layer: &ImageLayer, canvas_size: [u32; 2]) -> b
 /// half-open rule the preview and the pixel effects use. Rounding the origin and
 /// the width separately would drop or shift layers thinner than one pixel.
 fn layer_pixel_coverage(rect: AnnotationRect) -> Option<(i64, i64, u32, u32)> {
-    let start_x = (rect.min[0] - 0.5).ceil();
-    let start_y = (rect.min[1] - 0.5).ceil();
-    let end_x = (rect.max[0] - 0.5).ceil();
-    let end_y = (rect.max[1] - 0.5).ceil();
+    let start_x = crate::effects::pixel_centre_edge(rect.min[0]);
+    let start_y = crate::effects::pixel_centre_edge(rect.min[1]);
+    let end_x = crate::effects::pixel_centre_edge(rect.max[0]);
+    let end_y = crate::effects::pixel_centre_edge(rect.max[1]);
     let width = (end_x - start_x).max(0.0) as u32;
     let height = (end_y - start_y).max(0.0) as u32;
     if width == 0 || height == 0 {
@@ -1191,17 +1191,17 @@ fn compose_layer(canvas: &mut RgbaImage, layer: &ImageLayer) {
 /// annotations, so ink stays sharp above a blur and a spotlight dim whatever
 /// the drawing order.
 pub fn flatten_document(doc: &ImageDocument) -> Result<RgbaImage, RenderError> {
-    let composed = compose_layers(&doc.layers, doc.canvas_size);
+    let composed = compose_layers(doc.layers(), [doc.width(), doc.height()]);
     let has_effects = doc.annotations.iter().any(Annotation::is_pixel_effect);
     if !has_effects && doc.frozen_ink.is_none() {
-        return bake_annotations(&composed, &doc.annotations);
+        return bake_annotations(composed, &doc.annotations);
     }
 
     let composed = compose_document_pixels(&composed, doc.frozen_ink.as_deref(), &doc.annotations);
     if !doc.annotations.iter().any(Annotation::is_ink) {
         return Ok(composed);
     }
-    bake_annotations(&composed, &doc.annotations)
+    bake_annotations(composed, &doc.annotations)
 }
 
 /// Apply the pixel effects and composite the frozen-ink layer, without drawing
@@ -1223,7 +1223,7 @@ pub fn compose_document_pixels(
 
 /// Draw annotations over an image and return the new pixels.
 pub(crate) fn bake_annotations(
-    image: &RgbaImage,
+    image: RgbaImage,
     annotations: &[Annotation],
 ) -> Result<RgbaImage, RenderError> {
     let (width, height) = image.dimensions();
@@ -1232,11 +1232,11 @@ pub(crate) fn bake_annotations(
     }
 
     if annotations.is_empty() {
-        return Ok(image.clone());
+        return Ok(image);
     }
 
     let mut pixmap = Pixmap::new(width, height).ok_or(RenderError::PixmapAllocation)?;
-    copy_premultiplied(image, &mut pixmap);
+    copy_premultiplied(&image, &mut pixmap);
     draw_ink(&mut pixmap, annotations)?;
     Ok(unpremultiply(&pixmap))
 }

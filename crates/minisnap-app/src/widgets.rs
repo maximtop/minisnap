@@ -106,10 +106,8 @@ const MENU_ROW_RADIUS: u8 = 5;
 /// Padding before the check slot and after the label of a menu row.
 pub(crate) const MENU_ROW_PADDING: f32 = 9.0;
 /// Width reserved for the check icon at the start of a menu row.
-#[cfg(feature = "gdrive")]
 pub(crate) const MENU_ROW_CHECK_SLOT: f32 = 14.0;
 /// Gap between the check slot and the label of a menu row.
-#[cfg(feature = "gdrive")]
 const MENU_ROW_LABEL_GAP: f32 = 8.0;
 /// Width of a switch track.
 const SWITCH_WIDTH: f32 = 36.0;
@@ -606,9 +604,9 @@ pub fn split_button(
     (main, chevron)
 }
 
-/// Draw one selectable row of a menu with a reserved check slot.
-#[cfg(feature = "gdrive")]
-pub fn checked_menu_row(ui: &mut egui::Ui, label: &str, checked: bool) -> egui::Response {
+/// Draw one selectable menu row, with a reserved check slot when `check` is
+/// `Some`.
+fn menu_row_impl(ui: &mut egui::Ui, label: &str, check: Option<bool>) -> egui::Response {
     let tokens = theme::tokens(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), theme::CONTROL_HEIGHT),
@@ -626,19 +624,25 @@ pub fn checked_menu_row(ui: &mut egui::Ui, label: &str, checked: bool) -> egui::
     let painter = ui.painter();
     painter.rect_filled(rect, MENU_ROW_RADIUS, fill);
 
-    let slot = Rect::from_min_size(
-        egui::pos2(
-            rect.left() + MENU_ROW_PADDING,
-            rect.center().y - MENU_ROW_CHECK_SLOT / 2.0,
-        ),
-        Vec2::splat(MENU_ROW_CHECK_SLOT),
-    );
-    if checked {
-        icons::paint(ui, Icon::Check, slot, tokens.fg);
-    }
+    let label_left = match check {
+        Some(checked) => {
+            let slot = Rect::from_min_size(
+                egui::pos2(
+                    rect.left() + MENU_ROW_PADDING,
+                    rect.center().y - MENU_ROW_CHECK_SLOT / 2.0,
+                ),
+                Vec2::splat(MENU_ROW_CHECK_SLOT),
+            );
+            if checked {
+                icons::paint(ui, Icon::Check, slot, tokens.fg);
+            }
+            slot.right() + MENU_ROW_LABEL_GAP
+        }
+        None => rect.left() + MENU_ROW_PADDING,
+    };
 
     painter.text(
-        egui::pos2(slot.right() + MENU_ROW_LABEL_GAP, rect.center().y),
+        egui::pos2(label_left, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         egui::TextStyle::Button.resolve(ui.style()),
@@ -649,37 +653,18 @@ pub fn checked_menu_row(ui: &mut egui::Ui, label: &str, checked: bool) -> egui::
     response
 }
 
+/// Draw one selectable row of a menu with a reserved check slot.
+#[cfg(feature = "gdrive")]
+pub fn checked_menu_row(ui: &mut egui::Ui, label: &str, checked: bool) -> egui::Response {
+    menu_row_impl(ui, label, Some(checked))
+}
+
 /// Draw one selectable menu row with no check slot.
 ///
 /// The label starts at the normal row padding, so a menu that never carries a
 /// check mark does not indent its labels.
 pub fn menu_row(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let tokens = theme::tokens(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), theme::CONTROL_HEIGHT),
-        Sense::click(),
-    );
-
-    let fill = if response.is_pointer_button_down_on() {
-        translucent(tokens.fg, theme::PRESSED_MIX)
-    } else if response.hovered() {
-        translucent(tokens.fg, theme::HOVER_MIX)
-    } else {
-        Color32::TRANSPARENT
-    };
-
-    let painter = ui.painter();
-    painter.rect_filled(rect, MENU_ROW_RADIUS, fill);
-    painter.text(
-        egui::pos2(rect.left() + MENU_ROW_PADDING, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        egui::TextStyle::Button.resolve(ui.style()),
-        tokens.fg,
-    );
-    focus_ring(ui, &response, MENU_ROW_RADIUS);
-
-    response
+    menu_row_impl(ui, label, None)
 }
 
 /// Draw a color swatch and report how the user interacted with it.

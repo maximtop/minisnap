@@ -411,8 +411,8 @@ fn test_snapshot_for_export_shares_layer_pixels_and_copies_annotations() {
         .expect("the annotation is added");
 
     let snapshot = snapshot_for_export(&document);
-    assert_eq!(snapshot.layers.len(), document.layers.len());
-    for (saved, live) in snapshot.layers.iter().zip(&document.layers) {
+    assert_eq!(snapshot.layers().len(), document.layers().len());
+    for (saved, live) in snapshot.layers().iter().zip(document.layers()) {
         assert_eq!(saved.id, live.id);
         assert_eq!(saved.rect, live.rect);
         assert_eq!(saved.pixels, live.pixels);
@@ -422,12 +422,15 @@ fn test_snapshot_for_export_shares_layer_pixels_and_copies_annotations() {
             "the snapshot must share the immutable pixel buffers"
         );
     }
-    assert_eq!(snapshot.canvas_size, document.canvas_size);
+    assert_eq!(
+        [snapshot.width(), snapshot.height()],
+        [document.width(), document.height()]
+    );
     assert_eq!(snapshot.annotations, document.annotations);
 
     document.annotations.clear();
     assert_eq!(
-        snapshot.layers[0].pixels.get_pixel(0, 0).0,
+        snapshot.layers()[0].pixels.get_pixel(0, 0).0,
         [10, 20, 30, 255]
     );
     assert_eq!(snapshot.annotations.len(), 1);

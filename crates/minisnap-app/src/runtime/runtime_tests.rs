@@ -13,8 +13,8 @@ fn test_execute_document_texture_reports_the_converted_pixels() {
 
     let document = ImageDocument::new(image);
     let source = TextureSource {
-        layers: document.layers.clone(),
-        canvas_size: document.canvas_size,
+        layers: document.layers().to_vec(),
+        canvas_size: [document.width(), document.height()],
         frozen_ink: None,
         effects: Vec::new(),
     };
@@ -59,8 +59,8 @@ fn test_execute_document_texture_downscales_above_the_texture_limit() {
 
     let document = ImageDocument::new(image);
     let source = TextureSource {
-        layers: document.layers.clone(),
-        canvas_size: document.canvas_size,
+        layers: document.layers().to_vec(),
+        canvas_size: [document.width(), document.height()],
         frozen_ink: None,
         effects: Vec::new(),
     };

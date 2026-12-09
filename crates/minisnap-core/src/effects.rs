@@ -119,15 +119,23 @@ pub fn blend_pixel(base: &mut Rgba<u8>, source: Rgba<u8>) {
     base[3] = output_alpha.min(255) as u8;
 }
 
+/// First pixel index whose centre lies at or past `edge`.
+///
+/// The value is unclamped, so a caller with a smaller image or canvas clamps it
+/// to that content's extent.
+pub(crate) fn pixel_centre_edge(edge: f32) -> f32 {
+    (edge - PIXEL_CENTRE).ceil()
+}
+
 /// Half-open pixel-centre bounds of a rectangle clipped to an image.
 ///
 /// A pixel index `i` is inside when `min <= i + 0.5 < max`, so a fractional
 /// edge selects the same pixels on export and on the canvas.
 fn clipped_region(rect: AnnotationRect, width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
-    let x0 = ((rect.min[0] - PIXEL_CENTRE).ceil()).clamp(0.0, width as f32) as u32;
-    let x1 = ((rect.max[0] - PIXEL_CENTRE).ceil()).clamp(0.0, width as f32) as u32;
-    let y0 = ((rect.min[1] - PIXEL_CENTRE).ceil()).clamp(0.0, height as f32) as u32;
-    let y1 = ((rect.max[1] - PIXEL_CENTRE).ceil()).clamp(0.0, height as f32) as u32;
+    let x0 = pixel_centre_edge(rect.min[0]).clamp(0.0, width as f32) as u32;
+    let x1 = pixel_centre_edge(rect.max[0]).clamp(0.0, width as f32) as u32;
+    let y0 = pixel_centre_edge(rect.min[1]).clamp(0.0, height as f32) as u32;
+    let y1 = pixel_centre_edge(rect.max[1]).clamp(0.0, height as f32) as u32;
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
@@ -378,8 +386,8 @@ fn dim_outside_spotlights(image: &mut RgbaImage, annotations: &[Annotation]) {
             if row_centre < rect.min[1] || row_centre >= rect.max[1] {
                 continue;
             }
-            let start = ((rect.min[0] - PIXEL_CENTRE).ceil()).clamp(0.0, width as f32) as u32;
-            let end = ((rect.max[0] - PIXEL_CENTRE).ceil()).clamp(0.0, width as f32) as u32;
+            let start = pixel_centre_edge(rect.min[0]).clamp(0.0, width as f32) as u32;
+            let end = pixel_centre_edge(rect.max[0]).clamp(0.0, width as f32) as u32;
             if end > start {
                 intervals.push((start, end));
             }

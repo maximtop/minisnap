@@ -1250,14 +1250,38 @@ fn test_l_toggles_the_layers_panel_for_multiple_layers() {
         .expect("the layer is pasted");
     assert!(state.layers_panel_open, "the paste opens the panel");
 
-    let _ = crate::test_support::press_key(&ctx, egui::Key::L, |ctx| {
-        draw_editor_frame(ctx, &mut state)
-    });
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![key_event(egui::Key::L, egui::Modifiers::default())],
+    );
     assert!(!state.layers_panel_open, "L collapses the panel");
-    let _ = crate::test_support::press_key(&ctx, egui::Key::L, |ctx| {
-        draw_editor_frame(ctx, &mut state)
-    });
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![key_release(egui::Key::L, egui::Modifiers::default())],
+    );
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![key_event(egui::Key::L, egui::Modifiers::default())],
+    );
     assert!(state.layers_panel_open, "L opens it again");
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![egui::Event::Key {
+            key: egui::Key::L,
+            physical_key: None,
+            pressed: true,
+            repeat: true,
+            modifiers: egui::Modifiers::default(),
+        }],
+    );
+    assert!(
+        state.layers_panel_open,
+        "a held L does not toggle the panel again"
+    );
 
     let mut single = test_state(200, 150);
     let _ = crate::test_support::press_key(&ctx, egui::Key::L, |ctx| {

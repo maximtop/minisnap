@@ -146,7 +146,7 @@ fn test_last_image_reopens_latest_close_and_empties_slot() {
     });
 
     let reopened = reopened.expect("the latest document was opened");
-    assert_eq!(*reopened.document.layers[0].pixels, test_image(200, 150));
+    assert_eq!(*reopened.document.layers()[0].pixels, test_image(200, 150));
     assert_eq!(reopened.document.annotations, vec![annotation]);
     assert!(!last_image.is_available());
 }
@@ -161,7 +161,7 @@ fn test_last_image_failed_open_preserves_document_for_retry() {
     assert!(last_image.is_available());
 
     last_image.reopen(|document| {
-        assert_eq!(*document.layers[0].pixels, test_image(200, 150));
+        assert_eq!(*document.layers()[0].pixels, test_image(200, 150));
         assert_eq!(document.annotations, vec![annotation]);
         None
     });

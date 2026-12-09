@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
 use image::{Rgba, RgbaImage};
-use minisnap_core::document::{AnnotationRect, DocumentError, EditCommand, LayerId, MAX_IMAGE_DIM};
+use minisnap_core::document::{
+    Annotation, AnnotationRect, DocumentError, EditCommand, LayerId, MAX_IMAGE_DIM,
+};
 
 use super::*;
 use crate::editor_state::test_helpers::{arrow, editor};
 use crate::editor_state::{
-    ActiveDraft, Corner, CropDraft, CropDrag, EditorNotice, LayerGrip, SelectedItem, ToolKind,
+    ActiveDraft, Corner, CropDraft, CropDrag, EditorNotice, LayerGrip, SelectedItem, TextDraft,
+    TextPlacement, ToolKind,
 };
 
 fn rect(min: [f32; 2], max: [f32; 2]) -> AnnotationRect {
@@ -137,7 +140,7 @@ fn test_layer_corner_resize_scales_proportionally_and_clamps_bounds() {
         .expect("the layer stays")
         .rect;
     assert_eq!(clamped_rect.max[0], MAX_IMAGE_DIM as f32);
-    assert!(clamped.document.canvas_size[0] <= MAX_IMAGE_DIM);
+    assert!(clamped.document.width() <= MAX_IMAGE_DIM);
 }
 
 #[test]
@@ -151,7 +154,7 @@ fn test_layer_drag_release_adjusts_pan_for_signed_refit_offset() {
     state.update_layer_drag([120.0, 30.0]);
     assert!(state.finish_layer_drag().expect("the move commits"));
     assert_eq!(
-        state.document.canvas_size,
+        [state.document.width(), state.document.height()],
         [130, 80],
         "the canvas grows right"
     );
@@ -165,7 +168,7 @@ fn test_layer_drag_release_adjusts_pan_for_signed_refit_offset() {
     state.update_layer_drag([30.0, 30.0]);
     assert!(state.finish_layer_drag().expect("the move back commits"));
     assert_eq!(
-        state.document.canvas_size,
+        [state.document.width(), state.document.height()],
         [100, 80],
         "the canvas shrinks back"
     );
@@ -220,6 +223,35 @@ fn test_paste_clipboard_image_centers_in_viewport_and_opens_panel() {
 }
 
 #[test]
+fn test_paste_clipboard_image_commits_an_open_text_draft() {
+    let mut state = editor(200, 150);
+    state.active_tool = ToolKind::Text;
+    state.active_draft = Some(ActiveDraft::Text(TextDraft {
+        placement: TextPlacement::Label {
+            position: [10.0, 10.0],
+            rotation_radians: 0.0,
+        },
+        content: "note".to_string(),
+        editing: None,
+        field_needs_reset: false,
+    }));
+
+    let pasted = RgbaImage::from_pixel(20, 10, Rgba([200, 10, 10, 255]));
+    state
+        .paste_clipboard_image(pasted)
+        .expect("the clipboard image is added");
+
+    assert!(
+        matches!(
+            state.document.annotations.as_slice(),
+            [Annotation::Text { content, .. }] if content == "note"
+        ),
+        "the label typed during the clipboard read survives the paste"
+    );
+    assert_eq!(state.document.layers().len(), 2);
+}
+
+#[test]
 fn test_hide_selected_layer_clears_selection_and_guards_last_visible() {
     let mut state = editor(200, 150);
     let base = state.document.layers()[0].id;
@@ -231,13 +263,16 @@ fn test_hide_selected_layer_clears_selection_and_guards_last_visible() {
         .toggle_layer_visibility(id)
         .expect("hiding one of two visible layers succeeds");
     assert_eq!(state.selection, None, "hiding the selected layer clears it");
-    assert_eq!(state.document.canvas_size, [200, 150]);
+    assert_eq!(
+        [state.document.width(), state.document.height()],
+        [200, 150]
+    );
 
     state
         .toggle_layer_visibility(id)
         .expect("showing the layer succeeds");
     assert_eq!(
-        state.document.canvas_size,
+        [state.document.width(), state.document.height()],
         [220, 150],
         "the bounds come back"
     );

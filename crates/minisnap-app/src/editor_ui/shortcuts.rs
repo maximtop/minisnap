@@ -1,4 +1,4 @@
-use crate::editor_state::{ActiveDraft, EditorState, ToolKind};
+use crate::editor_state::{ActiveDraft, EditorState, MIN_LAYERS_FOR_PANEL, ToolKind};
 
 use super::EditorAction;
 use super::canvas::ZOOM_STEP;
@@ -143,8 +143,21 @@ pub(super) fn handle_shortcuts(
         return;
     }
 
-    if state.document.layers().len() >= 2
-        && ctx.input(|input| input.key_pressed(egui::Key::L) && input.modifiers.is_none())
+    if state.document.layers().len() >= MIN_LAYERS_FOR_PANEL
+        && ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::L,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none()
+                )
+            })
+        })
     {
         state.layers_panel_open = !state.layers_panel_open;
     }

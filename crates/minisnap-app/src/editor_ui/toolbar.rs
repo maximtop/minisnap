@@ -1,7 +1,9 @@
 use egui::{Color32, Rect, Stroke, Vec2};
 use minisnap_core::document::Annotation;
 
-use crate::editor_state::{ActiveDraft, COLOR_SWATCHES, EditorState, ToolKind};
+use crate::editor_state::{
+    ActiveDraft, COLOR_SWATCHES, EditorState, MIN_LAYERS_FOR_PANEL, ToolKind,
+};
 use crate::icons::Icon;
 
 use super::input::release_pointer_pos;
@@ -353,7 +355,7 @@ pub(super) fn draw_toolbar(ctx: &egui::Context, state: &mut EditorState) -> Rect
             });
         }
 
-        let has_layers = state.document.layers().len() >= 2;
+        let has_layers = state.document.layers().len() >= MIN_LAYERS_FOR_PANEL;
         crate::widgets::bar_group(ui, HISTORY_GROUP_WIDTH, COMPACT_GAP, !has_layers, |ui| {
             let undo = ui.add_enabled(state.document.can_undo(), |ui: &mut egui::Ui| {
                 crate::widgets::icon_button(ui, Icon::Undo, "Undo · ⌘Z", false)

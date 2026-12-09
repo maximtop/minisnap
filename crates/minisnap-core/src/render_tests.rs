@@ -442,12 +442,13 @@ fn test_flatten_document_without_annotations_matches_base_image() {
     let doc = ImageDocument::new(gradient_image(16, 12));
     let flattened = flatten_document(&doc).expect("flattening succeeds");
 
-    assert_eq!(flattened.dimensions(), doc.layers[0].pixels.dimensions());
-    assert_eq!(flattened, *doc.layers[0].pixels);
+    assert_eq!(flattened.dimensions(), doc.layers()[0].pixels.dimensions());
+    assert_eq!(flattened, *doc.layers()[0].pixels);
 
-    let composed = compose_layers(&doc.layers, doc.canvas_size);
+    let composed = compose_layers(doc.layers(), [doc.width(), doc.height()]);
     assert_eq!(
-        composed, *doc.layers[0].pixels,
+        composed,
+        *doc.layers()[0].pixels,
         "a single 1:1 layer must take the direct copy path"
     );
 

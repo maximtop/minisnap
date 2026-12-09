@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use image::RgbaImage;
-
 use minisnap_core::document::{ImageDocument, LayerId, effect_ordinal};
 use winit::window::WindowId;
 
@@ -290,7 +289,7 @@ impl DocumentTextureState {
         if !self.needs_conversion(key) {
             return None;
         }
-        let original = state.document.canvas_size;
+        let original = [state.document.width(), state.document.height()];
         let preview = texture_size_within_limit(original, max_side);
         Some(TextureConversion {
             key,
@@ -370,8 +369,8 @@ fn texture_source_for(document: &ImageDocument, key: TextureKey) -> TextureSourc
         .map(|(_, annotation)| annotation.clone())
         .collect();
     TextureSource {
-        layers: document.layers.clone(),
-        canvas_size: document.canvas_size,
+        layers: document.layers().to_vec(),
+        canvas_size: [document.width(), document.height()],
         frozen_ink: document.frozen_ink.as_ref().map(|ink| (**ink).clone()),
         effects,
     }

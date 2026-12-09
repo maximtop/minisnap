@@ -1408,6 +1408,50 @@ fn test_queue_editor_paste_claims_command_v_outside_text_fields() {
 }
 
 #[test]
+fn test_queue_editor_paste_uses_the_physical_key_only_without_a_logical_letter() {
+    let ctx = create_egui_context(ThemeSetting::System).expect("the context starts");
+    let content = WindowContent::Editor(Box::new(editor_state(40, 30)));
+
+    let mut input = egui::RawInput::default();
+    let dvorak = queue_editor_paste(
+        &content,
+        &ctx,
+        PasteKey {
+            logical: &Key::Character("k".into()),
+            physical: PhysicalKey::Code(KeyCode::KeyV),
+            state: ElementState::Pressed,
+            repeat: false,
+            modifiers: command_modifiers(),
+        },
+        &mut input,
+    );
+    assert!(
+        !dvorak,
+        "a layout that maps the physical V key to another letter must not paste"
+    );
+    assert!(input.events.is_empty());
+
+    let mut input = egui::RawInput::default();
+    let cyrillic = queue_editor_paste(
+        &content,
+        &ctx,
+        PasteKey {
+            logical: &Key::Character("в".into()),
+            physical: PhysicalKey::Code(KeyCode::KeyV),
+            state: ElementState::Pressed,
+            repeat: false,
+            modifiers: command_modifiers(),
+        },
+        &mut input,
+    );
+    assert!(
+        cyrillic,
+        "a Cyrillic layout falls back to the physical V key"
+    );
+    assert_eq!(input.events.len(), 1);
+}
+
+#[test]
 fn test_queue_editor_paste_yields_to_a_focused_text_field() {
     let ctx = create_egui_context(ThemeSetting::System).expect("the context starts");
     let mut content = WindowContent::Editor(Box::new(editor_state(200, 150)));
