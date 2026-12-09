@@ -14,6 +14,8 @@ pub mod notify;
 /// Supervises the system recording process.
 pub mod recording;
 pub mod render;
+/// Premultiplied Lanczos3 resampling shared by the document and the composition.
+mod resample;
 /// Version rules, bundle identity, release feed, and verified install.
 pub mod update;
 pub mod upload;

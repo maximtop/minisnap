@@ -143,13 +143,21 @@ minisnap/
     │       ├── command.rs   # CommandRunner and its external command output
     │       ├── config.rs    # AppConfig (config.toml), SecretStore, Keychain
     │       ├── diagnostic.rs # Bounded stderr drain of screencapture and avconvert
-    │       ├── document.rs  # ImageDocument, annotations, crop, resize, undo
+    │       ├── document/    # ImageDocument, annotations, layers, crop, resize, undo
+    │       │   ├── mod.rs   # ImageDocument, EditCommand, DocumentError, apply dispatch
+    │       │   ├── canvas.rs # Content bounds, refit, growth padding, shifts, scaling
+    │       │   ├── crop.rs  # Crop plan, annotation placement, spotlight clipping
+    │       │   ├── history.rs # Undo snapshots, HistoryStep, undo and redo
+    │       │   └── layers.rs # LayerId, ImageLayer, layer commands
     │       ├── effects.rs   # Blur and spotlight pixel effects on the screenshot
     │       ├── filename.rs  # Screenshot or recording filename from the user's template
     │       ├── media/       # MediaPlayer, Thumbnailer, VideoExporter (avconvert)
     │       ├── notify.rs    # Notifier over UNUserNotificationCenter or osascript
     │       ├── recording.rs # RecordingBackend over screencapture -v
-    │       ├── render.rs    # flatten_document, encode_image (PNG, JPEG)
+    │       ├── render/      # flatten_document, encode_image (PNG, JPEG)
+    │       │   ├── mod.rs   # Vector ink, text, hit testing, flattening, encoding
+    │       │   └── compose.rs # Layer composition and pixel effect composition
+    │       ├── resample.rs  # Premultiplied Lanczos3 resampling
     │       ├── update/      # Versions, bundle identity, release feed, verified install, relaunch helper
     │       └── upload/      # Uploader trait, SFTP, known_hosts, Google Drive (gdrive feature)
     ├── xtask/               # CI entry point for nightly version allocation
@@ -618,8 +626,8 @@ minisnap is a long-lived menu bar process. Design for that:
 
 - **Separation of Concerns** — `minisnap-core` holds the logic,
   `minisnap-app` holds windows, input, and the event loop.
-- **Single Responsibility Principle** — one module per concern: `document.rs`
-  edits, `render.rs` draws, `upload/sftp.rs` uploads over SFTP.
+- **Single Responsibility Principle** — one module per concern: `document/`
+  edits, `render/` draws, `upload/sftp.rs` uploads over SFTP.
 - **Dependency Direction** — `minisnap-app` depends on `minisnap-core`, never
   the reverse.
 - **Explicit Boundaries** — the operating system and the network sit behind
@@ -758,7 +766,7 @@ Rules:
   and requests a repaint when they differ; `canvas_overlay` in
   `editor_ui/overlay.rs` does this for the canvas status and the crop strip.
 - Preview and export MUST agree. The editor preview reuses the geometry,
-  widths, and constants from `render.rs` (`compute_arrow_geometry`,
+  widths, and constants from `render/mod.rs` (`compute_arrow_geometry`,
   `callout_geometry`/`CalloutGeometry`, `callout_stroke_width`,
   `AnnotationRect::corners`, `ellipse_contour`, `layout_text`/`TextLayout`,
   `ARROW_TRIANGLES`, `ARROW_OUTLINE_WIDTH`, `arrow_edge_pass_width`,
