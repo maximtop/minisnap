@@ -6,7 +6,7 @@ use crate::editor_state::{
 };
 use crate::icons::Icon;
 
-use super::input::release_pointer_pos;
+use super::pointer::release_pointer_pos;
 
 /// The tools of the toolbar, each with its icon, key, label, and modifier hints.
 pub(super) const TOOL_BINDINGS: [(ToolKind, Icon, egui::Key, &str, &str); 10] = [

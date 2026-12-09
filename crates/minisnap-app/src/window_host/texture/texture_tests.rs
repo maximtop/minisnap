@@ -9,6 +9,7 @@ use minisnap_core::document::{
 use super::super::test_helpers::{
     editor_state, host_key_prompt, onboarding_window_state, prefs_state,
 };
+use super::layers::layer_preview_size;
 use super::*;
 use crate::document_texture::{EditorTextures, TextureJobId};
 use crate::editor_state::{SelectedItem, TextureKey};

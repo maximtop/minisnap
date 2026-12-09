@@ -3,8 +3,8 @@ use minisnap_core::document::{Annotation, AnnotationRect};
 
 use crate::editor_state::{
     ActiveDraft, ArrowDraft, BoxDraft, CalloutDraft, Corner, DrawModifiers, EditorState, Grip,
-    HighlightDraft, LayerGrip, SelectTarget, SelectedItem, ShapePress, TextDraft, TextPlacement,
-    ToolKind, ViewportTransform, snap_to_45, square_target,
+    HighlightDraft, ShapePress, TextDraft, TextPlacement, ToolKind, ViewportTransform, snap_to_45,
+    square_target,
 };
 
 use super::canvas::{image_rect_of, selection_tolerance};
@@ -13,6 +13,11 @@ use super::gestures::{
     annotation_drag_point, mark_annotation_travelled, press_started_a_shape,
     shape_stroke_owns_canvas,
 };
+use super::pointer::{
+    press_modifiers, press_pointer_pos, primary_press_after_release, release_after_press,
+    release_pointer_event, release_pointer_pos, travelled_past_click_distance,
+};
+use super::select;
 use super::text_edit::{
     handle_inline_pointer, inline_label_hit, inline_text_id, select_inline_word,
 };
@@ -111,7 +116,7 @@ pub(super) fn handle_pointer(
             finished =
                 finish_annotation_release(ctx, state, transform, release, escape, modifiers.shift);
         } else if layer_drag {
-            finished = finish_layer_release(ctx, state, transform, release, escape);
+            finished = select::finish_layer_release(ctx, state, transform, release, escape);
         } else if shape_draft {
             finish_shape_release(state, transform, release, escape, modifiers.shift);
             finished = true;
@@ -168,7 +173,7 @@ pub(super) fn handle_pointer(
         && response.rect.contains(pointer)
         && response.hovered()
     {
-        handle_select_press(ctx, state, transform, pointer, escape);
+        select::handle_select_press(ctx, state, transform, pointer, escape);
         return;
     }
 
@@ -349,22 +354,7 @@ pub(super) fn handle_pointer(
 
     // A layer drag previews only once the press travelled past a click, so a
     // stationary hold or a plain selection click leaves the composite alone.
-    if matches!(state.active_draft, Some(ActiveDraft::LayerDrag { .. }))
-        && ctx.input(|input| input.pointer.primary_down())
-        && let Some(pointer) = ctx.input(|input| input.pointer.latest_pos())
-    {
-        if !state.is_layer_drag_travelled()
-            && state.gestures.layer_press().is_some_and(|press| {
-                travelled_past_click_distance(ctx, Pos2::from(press.screen), pointer)
-            })
-        {
-            state.mark_layer_drag_travelled();
-        }
-        if state.is_layer_drag_travelled() {
-            let image_point = transform.screen_to_image([pointer.x, pointer.y]);
-            state.update_layer_drag(image_point);
-        }
-    }
+    select::advance_layer_drag(ctx, state, transform);
 
     let Some(pointer) = response.interact_pointer_pos() else {
         update_selection_cursor(ui, response, state, transform);
@@ -372,8 +362,7 @@ pub(super) fn handle_pointer(
     };
 
     if response.dragged_by(egui::PointerButton::Primary) && state.is_layer_drag_travelled() {
-        let image_point = transform.screen_to_image([pointer.x, pointer.y]);
-        state.update_layer_drag(image_point);
+        select::drag_layer(state, transform, pointer);
         update_selection_cursor(ui, response, state, transform);
         return;
     }
@@ -504,11 +493,7 @@ fn update_selection_cursor(
     };
     // A live drag knows its own grip; the committed item may be far behind the
     // pointer, so a hit test would lose the cursor.
-    if let Some(ActiveDraft::LayerDrag { grip, .. }) = &state.active_draft {
-        ui.ctx().set_cursor_icon(match grip {
-            LayerGrip::Body => egui::CursorIcon::Move,
-            LayerGrip::Corner(corner) => corner_cursor(*corner),
-        });
+    if select::layer_drag_cursor(ui.ctx(), state) {
         return;
     }
     if let Some(ActiveDraft::AnnotationDrag { grip, .. }) = &state.active_draft {
@@ -522,21 +507,7 @@ fn update_selection_cursor(
         return;
     }
     if state.active_tool == ToolKind::Select {
-        let image_point = transform.screen_to_image([pointer.x, pointer.y]);
-        let Some(target) = state.select_for_select_tool(
-            image_point,
-            selection_tolerance(transform),
-            transform.points_per_pixel(),
-            image_rect_of(transform).contains(pointer),
-        ) else {
-            return;
-        };
-        let icon = match target {
-            SelectTarget::Annotation(_, grip) => selection_grip_cursor(grip, response),
-            SelectTarget::Layer(_, LayerGrip::Body) => egui::CursorIcon::Move,
-            SelectTarget::Layer(_, LayerGrip::Corner(corner)) => corner_cursor(corner),
-        };
-        ui.ctx().set_cursor_icon(icon);
+        select::select_tool_cursor(ui, response, state, transform, pointer);
         return;
     }
     if inline_label_hit(ui, state, transform, pointer).is_some() {
@@ -562,7 +533,7 @@ fn update_selection_cursor(
 }
 
 /// Cursor that matches an annotation grip.
-fn selection_grip_cursor(grip: Grip, response: &egui::Response) -> egui::CursorIcon {
+pub(super) fn selection_grip_cursor(grip: Grip, response: &egui::Response) -> egui::CursorIcon {
     match grip {
         Grip::Body => egui::CursorIcon::Move,
         Grip::ArrowStart | Grip::ArrowEnd | Grip::TextRotate | Grip::CalloutHead => {
@@ -576,223 +547,12 @@ fn selection_grip_cursor(grip: Grip, response: &egui::Response) -> egui::CursorI
     }
 }
 
-/// Start an annotation or layer drag when the `Select` tool is pressed.
-fn handle_select_press(
-    ctx: &egui::Context,
-    state: &mut EditorState,
-    transform: &ViewportTransform,
-    pointer: Pos2,
-    escape: bool,
-) {
-    let image_point = transform.screen_to_image([pointer.x, pointer.y]);
-    if matches!(state.active_draft, Some(ActiveDraft::Text(_))) {
-        state.commit_text();
-    }
-
-    let target = state.select_for_select_tool(
-        image_point,
-        selection_tolerance(transform),
-        transform.points_per_pixel(),
-        image_rect_of(transform).contains(pointer),
-    );
-    match target {
-        Some(SelectTarget::Annotation(index, grip)) => {
-            state.selection = Some(SelectedItem::Annotation(index));
-            state.begin_annotation_drag(grip, image_point);
-            state.gestures.set_annotation_press([pointer.x, pointer.y]);
-            state.gestures.clear_layer_press();
-            state.gestures.clear_shape_press();
-            state.cancel_layer_edit();
-            if let Some((release, modifiers)) = release_after_press(ctx) {
-                finish_annotation_release(ctx, state, transform, release, escape, modifiers.shift);
-            }
-        }
-        Some(SelectTarget::Layer(id, grip)) => {
-            state.selection = Some(SelectedItem::Layer(id));
-            state.begin_layer_drag(id, grip, image_point);
-            state.gestures.set_layer_press([pointer.x, pointer.y]);
-            state.gestures.clear_annotation_press();
-            state.gestures.clear_shape_press();
-            if let Some((release, _modifiers)) = release_after_press(ctx) {
-                finish_layer_release(ctx, state, transform, release, escape);
-            }
-        }
-        None => {
-            state.clear_selection();
-            state.cancel_layer_edit();
-            state.gestures.clear_layer_press();
-            state.gestures.clear_annotation_press();
-            state.gestures.clear_shape_press();
-        }
-    }
-}
-
-/// Commit or cancel a layer drag on a primary release event.
-fn finish_layer_release(
-    ctx: &egui::Context,
-    state: &mut EditorState,
-    transform: &ViewportTransform,
-    pointer: Pos2,
-    escape: bool,
-) -> bool {
-    if !matches!(state.active_draft, Some(ActiveDraft::LayerDrag { .. })) {
-        return false;
-    }
-
-    if escape {
-        state.gestures.clear_layer_press();
-        state.cancel_layer_edit();
-        state.gestures.suppress_gesture_until_release();
-        return true;
-    }
-
-    let travelled = state
-        .gestures
-        .layer_press()
-        .is_some_and(|press| travelled_past_click_distance(ctx, Pos2::from(press.screen), pointer));
-    if ctx.input(|input| input.pointer.is_decidedly_dragging()) || travelled {
-        let image_point = transform.screen_to_image([pointer.x, pointer.y]);
-        state.update_layer_drag(image_point);
-        if let Err(err) = state.finish_layer_drag() {
-            state.set_status(err.to_string(), true);
-        }
-    } else {
-        state.cancel_layer_edit();
-    }
-    state.gestures.clear_layer_press();
-    true
-}
-
 /// Cursor that matches the diagonal a corner handle resizes along.
 pub(super) fn corner_cursor(corner: Corner) -> egui::CursorIcon {
     match corner {
         Corner::TopLeft | Corner::BottomRight => egui::CursorIcon::ResizeNwSe,
         Corner::TopRight | Corner::BottomLeft => egui::CursorIcon::ResizeNeSw,
     }
-}
-
-/// First primary button release in this frame's input and its modifiers.
-///
-/// A frame can hold an old release, a new press, and another release. The first
-/// release ends the live gesture; later releases belong to the next one.
-fn release_pointer_event(ctx: &egui::Context) -> Option<(Pos2, egui::Modifiers)> {
-    ctx.input(|input| {
-        input.events.iter().find_map(|event| match event {
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers,
-            } => Some((*pos, *modifiers)),
-            _ => None,
-        })
-    })
-}
-
-/// Position of the first primary button release in this frame's input, if any.
-pub(super) fn release_pointer_pos(ctx: &egui::Context) -> Option<Pos2> {
-    release_pointer_event(ctx).map(|(pos, _)| pos)
-}
-
-/// Position of the primary button press in this frame's input, if any.
-pub(super) fn press_pointer_pos(ctx: &egui::Context) -> Option<Pos2> {
-    ctx.input(|input| {
-        input.events.iter().rev().find_map(|event| match event {
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                ..
-            } => Some(*pos),
-            _ => None,
-        })
-    })
-}
-
-/// Modifiers carried by the primary button press in this frame's input.
-///
-/// The press event, not the frame-global modifier snapshot, is what the user
-/// held when the gesture started; a modifier released later in the frame must
-/// not change the latched fill or spotlight mode.
-fn press_modifiers(ctx: &egui::Context) -> egui::Modifiers {
-    ctx.input(|input| {
-        input
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } => Some(*modifiers),
-                _ => None,
-            })
-            .unwrap_or_default()
-    })
-}
-
-/// First primary release after the last primary press, with its modifiers.
-///
-/// A press can arm a new drag in the same frame that a release arrives; only a
-/// release after the press belongs to that drag, never the one that ended the
-/// previous gesture. A frame with no press in its events has no such release.
-pub(super) fn release_after_press(ctx: &egui::Context) -> Option<(Pos2, egui::Modifiers)> {
-    ctx.input(|input| {
-        let last_press = input.events.iter().rposition(|event| {
-            matches!(
-                event,
-                egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    ..
-                }
-            )
-        })?;
-        input.events[last_press + 1..]
-            .iter()
-            .find_map(|event| match event {
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers,
-                } => Some((*pos, *modifiers)),
-                _ => None,
-            })
-    })
-}
-
-/// Whether a primary press comes after the first primary release this frame.
-///
-/// The release ends the old gesture; a press later in the same frame must still
-/// reach the normal press handling instead of being dropped with it.
-fn primary_press_after_release(ctx: &egui::Context) -> bool {
-    ctx.input(|input| {
-        let Some(release) = input.events.iter().position(|event| {
-            matches!(
-                event,
-                egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    ..
-                }
-            )
-        }) else {
-            return false;
-        };
-        input.events[release + 1..].iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    ..
-                }
-            )
-        })
-    })
 }
 
 /// Finish or drop an armed annotation drag on a primary release event.
@@ -804,7 +564,7 @@ fn primary_press_after_release(ctx: &egui::Context) -> bool {
 /// Otherwise the release is a click: it keeps the selection and drops the armed
 /// preview. `pointer` is the release position; for a live drag it is the first
 /// primary release of the frame.
-fn finish_annotation_release(
+pub(super) fn finish_annotation_release(
     ctx: &egui::Context,
     state: &mut EditorState,
     transform: &ViewportTransform,
@@ -838,22 +598,6 @@ fn finish_annotation_release(
     }
     state.gestures.clear_annotation_press();
     true
-}
-
-/// Whether the pointer travelled farther from the press than egui's click
-/// distance.
-///
-/// `is_decidedly_dragging` is false in a frame that holds both the release and a
-/// new press, and egui forgets the press origin when a secondary button is
-/// released, so the distance from the gesture's own screen press classifies the
-/// move. Screen points keep the threshold independent of the zoom.
-pub(super) fn travelled_past_click_distance(
-    ctx: &egui::Context,
-    press: Pos2,
-    pointer: Pos2,
-) -> bool {
-    let max_click_distance = ctx.options(|options| options.input_options.max_click_dist);
-    press.distance(pointer) > max_click_distance
 }
 
 /// Commit or cancel an arrow or highlight draft on a primary release event.

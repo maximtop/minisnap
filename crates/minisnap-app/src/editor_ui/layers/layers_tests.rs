@@ -310,7 +310,7 @@ fn test_layer_row_centres_its_text_on_the_row_and_keeps_it_left_of_the_buttons()
 fn test_layer_thumbnail_fits_its_square_by_aspect_ratio() {
     let outer = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(28.0, 28.0));
 
-    let wide = super::thumbnail_fit(outer, [2, 1]);
+    let wide = super::row::thumbnail_fit(outer, [2, 1]);
     assert_eq!(wide.size(), egui::vec2(28.0, 14.0));
     assert_eq!(
         wide.center(),
@@ -318,7 +318,7 @@ fn test_layer_thumbnail_fits_its_square_by_aspect_ratio() {
         "the wide thumbnail is centred"
     );
 
-    let tall = super::thumbnail_fit(outer, [1, 2]);
+    let tall = super::row::thumbnail_fit(outer, [1, 2]);
     assert_eq!(tall.size(), egui::vec2(14.0, 28.0));
     assert_eq!(
         tall.center(),

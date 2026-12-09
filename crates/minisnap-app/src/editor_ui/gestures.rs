@@ -2,7 +2,7 @@ use egui::Pos2;
 
 use crate::editor_state::{ActiveDraft, EditorState, ShapePress, ViewportTransform};
 
-use super::input::travelled_past_click_distance;
+use super::pointer::travelled_past_click_distance;
 
 /// Whether a primary press has travelled far enough or been held long enough
 /// for egui to call it a drag and start its shape.

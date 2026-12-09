@@ -190,7 +190,9 @@ minisnap/
             │   ├── surface.rs  # GPU surfaces, egui resources, drawing and window events
             │   ├── windows.rs  # Window creation, closing, frames, focus, Dock and Preferences
             │   ├── clip.rs     # Result player, video textures, thumbnails and exports
-            │   ├── texture.rs  # Document texture cache and conversion jobs
+            │   ├── texture/    # Document texture cache and conversion jobs
+            │   │   ├── mod.rs  # Composite texture, conversion jobs and sync
+            │   │   └── layers.rs # Layer textures, panel thumbnails and conversions
             │   ├── upload.rs   # Session window upload status, retries and connection results
             │   ├── input.rs    # Keyboard commands and focus-loss recovery
             │   └── test_helpers.rs # Shared window content and headless frame fixtures
@@ -206,7 +208,9 @@ minisnap/
             │   ├── resize.rs   # Resize fields and popover
             │   ├── canvas.rs   # Canvas, checkerboard, document drawing, scroll and zoom
             │   ├── paint.rs    # Annotation, draft and selection painting
-            │   ├── input.rs    # Canvas input, pointer events and releases
+            │   ├── input.rs    # Canvas input, shape drafts and gesture dispatch
+            │   ├── pointer.rs  # Ordered primary press and release readers
+            │   ├── select.rs   # Select tool drags and cursor
             │   ├── gestures.rs # Canvas gesture helpers
             │   ├── crop.rs     # Crop overlay, controls, cursor and drag
             │   ├── text_edit.rs # Inline text layout, input, selection and IME
@@ -214,7 +218,11 @@ minisnap/
             │   ├── overlay.rs  # Shared canvas overlay layout and frame
             │   ├── fonts.rs    # Embedded and symbol fonts
             │   ├── shortcuts.rs # Keyboard commands and tool bindings
-            │   ├── layers.rs   # Right-side Layers panel and its row actions
+            │   ├── layers/     # Right-side Layers panel
+            │   │   ├── mod.rs  # Panel, header and applying the row actions
+            │   │   ├── row.rs  # Row layout, thumbnail and buttons
+            │   │   ├── reorder.rs # Drop gap, insertion line, chip and drop index
+            │   │   └── menu.rs # Row context menu
             │   └── test_helpers.rs # Shared frame, gesture and painting fixtures
             ├── editor_state/   # Editor state and document edits
             │   ├── mod.rs      # EditorState, tool selection, reopen and file export
@@ -411,9 +419,9 @@ minisnap is a long-lived menu bar process. Design for that:
   its `rect`, visibility, or order change. The `Layers` panel reorders by
   dragging a row or by a context-menu command; each applies one
   `EditCommand::ReorderLayer` and selects the moved layer, and the transient
-  drag stays inside `editor_ui/layers.rs`. Every layer edit that changes the
-  content bounds refits the canvas and reports a signed `offset` that
-  `EditorState` applies to `pan`. Annotation edits only grow: `AddAnnotation`
+  drag stays inside `editor_ui/layers/reorder.rs`. Every layer edit that
+  changes the content bounds refits the canvas and reports a signed `offset`
+  that `EditorState` applies to `pan`. Annotation edits only grow: `AddAnnotation`
   enlarges the canvas when the ink reaches past an edge and shifts the content
   when the growth is on the left or top, while `UpdateAnnotation` and
   `RemoveAnnotation` leave the canvas unchanged. Rendering is three
@@ -431,7 +439,7 @@ minisnap is a long-lived menu bar process. Design for that:
   from undo and redo, and builds a single composite texture on the texture
   worker only when the document has pixel effects or frozen ink. A live
   layer drag paints the cached layer textures and the effect outlines until the
-  release. See `editor_state/layer_edit.rs` and `editor_ui/layers.rs`.
+  release. See `editor_state/layer_edit.rs` and `editor_ui/layers/`.
 - Each editor window owns its `EditorState` and `ImageDocument`, and each
   result window its `ClipState`, `MediaPlayer`, source `TempFileGuard`, cached
   export guard, and video texture, keyed by `WindowId` in `WindowHost`. A
