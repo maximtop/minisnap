@@ -276,7 +276,7 @@ Tests sit next to the code they cover as `<module>_tests.rs`.
   `version=<short>`, `tag=<tag>`, and `bundle_version=<n>` for
   `$GITHUB_OUTPUT`. The tags file holds `git tag --list 'v*-nightly.*'`, one
   tag per line.
-- **Nightly build (CI)**: `.github/workflows/nightly.yml` runs at 03:00 UTC
+- **Nightly build (CI)**: `.github/workflows/nightly.yml` runs at 03:17 UTC
   and on manual dispatch; a scheduled run skips only when HEAD already has
   a nightly tag whose release contains the `minisnap-<version>.zip` asset,
   otherwise it builds. It reuses `ci.yml`, imports the signing identity into
