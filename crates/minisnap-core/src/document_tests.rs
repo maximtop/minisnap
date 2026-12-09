@@ -1375,6 +1375,61 @@ fn test_crop_of_export_matches_export_after_crop_with_a_crossing_blur() {
 }
 
 #[test]
+fn test_crop_of_scaled_and_offset_layers_matches_the_flattened_region() {
+    let mut doc = ImageDocument::new(gradient_image(120, 100));
+    let translucent = RgbaImage::from_fn(30, 20, |x, y| {
+        Rgba([
+            (x * 9 % 256) as u8,
+            (y * 13 % 256) as u8,
+            ((x + y) * 5 % 256) as u8,
+            128,
+        ])
+    });
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(translucent),
+        rect: rect([15.0, 20.0], [105.0, 90.0]),
+        name: "Image 2".to_string(),
+    })
+    .expect("adding the scaled layer succeeds");
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(gradient_image(40, 30)),
+        rect: rect([5.0, 55.0], [45.0, 85.0]),
+        name: "Image 3".to_string(),
+    })
+    .expect("adding the offset layer succeeds");
+    doc.apply(EditCommand::AddLayer {
+        pixels: Arc::new(gradient_image(20, 20)),
+        rect: rect([95.0, 5.0], [115.0, 25.0]),
+        name: "Image 4".to_string(),
+    })
+    .expect("adding the layer outside the crop succeeds");
+    doc.apply(EditCommand::AddAnnotation(Annotation::Blur {
+        rect: rect([45.0, 42.0], [65.0, 58.0]),
+        strength: 2.0,
+    }))
+    .expect("adding the blur inside the crop succeeds");
+
+    let before = flatten_document(&doc).expect("flattening before the crop succeeds");
+    let crop = CropRect {
+        x: 35,
+        y: 35,
+        width: 40,
+        height: 30,
+    };
+    let expected = imageops::crop_imm(&before, crop.x, crop.y, crop.width, crop.height).to_image();
+
+    doc.apply(EditCommand::Crop(crop))
+        .expect("cropping succeeds");
+    let after = flatten_document(&doc).expect("flattening after the crop succeeds");
+
+    let difference = max_channel_difference(&after, &expected);
+    assert_eq!(
+        difference, 0,
+        "a crop must keep exactly the flattened pixels of its region, difference {difference}"
+    );
+}
+
+#[test]
 fn test_crop_keeps_frozen_ink_sharp_above_a_later_blur() {
     let mut doc = ImageDocument::new(RgbaImage::from_pixel(100, 80, Rgba([255, 255, 255, 255])));
     let arrow = arrow([10.0, 40.0], [70.0, 40.0]);

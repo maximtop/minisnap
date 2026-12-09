@@ -528,6 +528,41 @@ fn test_compose_layers_resamples_scaled_and_blends_alpha_bottom_to_top() {
 }
 
 #[test]
+fn test_compose_layers_region_matches_the_cropped_full_composition() {
+    let layers = vec![
+        layer(
+            gradient_image(40, 30),
+            rect([0.0, 0.0], [40.0, 30.0]),
+            true,
+            "Image 1",
+        ),
+        layer(
+            gradient_image(10, 8),
+            rect([6.0, 4.0], [30.0, 22.0]),
+            true,
+            "Image 2",
+        ),
+        layer(
+            gradient_image(10, 10),
+            rect([34.0, 0.0], [44.0, 10.0]),
+            true,
+            "Image 3",
+        ),
+    ];
+    let canvas = [40, 30];
+    let region = (8, 5, 15, 12);
+
+    let full = compose_layers(&layers, canvas);
+    let expected = imageops::crop_imm(&full, region.0, region.1, region.2, region.3).to_image();
+
+    assert_eq!(
+        compose_layers_region(&layers, canvas, region),
+        expected,
+        "a region compose must match the full composition cut to the same region"
+    );
+}
+
+#[test]
 fn test_flatten_document_renders_three_tiers_over_multiple_layers() {
     let mut doc = ImageDocument::new(white_image(80, 60));
     let mut second = RgbaImage::from_pixel(20, 20, Rgba([0, 0, 0, 255]));

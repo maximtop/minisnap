@@ -1,10 +1,12 @@
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
-use image::{ExtendedColorType, ImageEncoder, RgbaImage};
+use image::{ExtendedColorType, ImageEncoder, RgbaImage, imageops};
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::document::{Annotation, AnnotationRect, ImageDocument, ImageLayer};
+use crate::document::{
+    Annotation, AnnotationRect, ImageDocument, ImageLayer, PixelRegion, resample_image_region,
+};
 
 /// Opacity applied to every highlight annotation, in the preview and on export
 /// (~40%).
@@ -1182,6 +1184,75 @@ fn compose_layer(canvas: &mut RgbaImage, layer: &ImageLayer) {
         let scaled = crate::document::resample_image(&layer.pixels, target_width, target_height);
         crate::effects::composite_over_at(canvas, &scaled, x, y);
     }
+}
+
+/// Compose the visible layers into one rectangle of the canvas.
+///
+/// The result is exactly `region` of [`compose_layers`] for the same layers:
+/// layers outside the region are skipped, and a scaled layer is resampled only
+/// where the region covers its target pixels, with the ratio, phase and filter
+/// taps of the whole layer.
+pub(crate) fn compose_layers_region(
+    layers: &[ImageLayer],
+    canvas_size: [u32; 2],
+    region: PixelRegion,
+) -> RgbaImage {
+    let (region_x, region_y, region_width, region_height) = region;
+    let visible: Vec<&ImageLayer> = layers.iter().filter(|layer| layer.visible).collect();
+
+    if let [layer] = visible.as_slice()
+        && layer_fills_canvas(layer, canvas_size)
+    {
+        return imageops::crop_imm(
+            layer.pixels.as_ref(),
+            region_x,
+            region_y,
+            region_width,
+            region_height,
+        )
+        .to_image();
+    }
+
+    let mut canvas = RgbaImage::new(region_width, region_height);
+    for layer in visible {
+        compose_layer_region(&mut canvas, layer, region);
+    }
+    canvas
+}
+
+/// Draw the part of one layer that lands inside `region` into a region canvas.
+fn compose_layer_region(canvas: &mut RgbaImage, layer: &ImageLayer, region: PixelRegion) {
+    let Some((x, y, target_width, target_height)) = layer_pixel_coverage(layer.rect) else {
+        return;
+    };
+    let (region_x, region_y, region_width, region_height) = region;
+    let left = x.max(i64::from(region_x));
+    let top = y.max(i64::from(region_y));
+    let right = (x + i64::from(target_width)).min(i64::from(region_x + region_width));
+    let bottom = (y + i64::from(target_height)).min(i64::from(region_y + region_height));
+    if right <= left || bottom <= top {
+        return;
+    }
+    let target_x = (left - x) as u32;
+    let target_y = (top - y) as u32;
+    let width = (right - left) as u32;
+    let height = (bottom - top) as u32;
+    let pixels = if layer.pixels.width() == target_width && layer.pixels.height() == target_height {
+        imageops::crop_imm(layer.pixels.as_ref(), target_x, target_y, width, height).to_image()
+    } else {
+        resample_image_region(
+            &layer.pixels,
+            target_width,
+            target_height,
+            (target_x, target_y, width, height),
+        )
+    };
+    crate::effects::composite_over_at(
+        canvas,
+        &pixels,
+        left - i64::from(region_x),
+        top - i64::from(region_y),
+    );
 }
 
 /// Draw every annotation onto the pixels the document shows.
