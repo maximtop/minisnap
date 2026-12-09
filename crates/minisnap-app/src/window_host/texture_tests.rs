@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use image::{Rgba, RgbaImage};
 use minisnap_core::config::UploadDestination;
-use minisnap_core::document::{Annotation, AnnotationRect, EditCommand, ImageDocument, LayerId};
+use minisnap_core::document::{
+    Annotation, AnnotationRect, EditCommand, ImageDocument, ImageLayer, LayerId,
+};
 
 use super::super::test_helpers::{
     editor_state, host_key_prompt, onboarding_window_state, prefs_state,
@@ -484,7 +486,7 @@ fn test_oversized_layer_uploads_via_background_worker() {
     let id = state.document.layers()[0].id;
     let mut texture = DocumentTextureState::default();
 
-    let (first, output) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let (first, output) = sync_frame(&ctx, 1024, &mut state, &mut texture);
     assert!(
         first.layer_id(id).is_none(),
         "the layer waits for its worker"
@@ -497,15 +499,180 @@ fn test_oversized_layer_uploads_via_background_worker() {
     let conversions = texture.take_layer_conversions();
     assert_eq!(conversions.len(), 1);
     assert_eq!(conversions[0].layer_id, id);
-    assert_eq!(conversions[0].preview, [2048, 2048]);
+    assert_eq!(conversions[0].preview, [1024, 1024]);
 
     let job = texture.start_layer(id).expect("the layer job starts");
-    let ready = egui::ColorImage::from_rgba_unmultiplied([2, 1], &[0, 255, 0, 255, 0, 0, 0, 0]);
+    let ready = egui::ColorImage::from_rgba_unmultiplied([1024, 1024], &[0; 1024 * 1024 * 4]);
     assert!(texture.apply_layer(id, job, ready));
-    let (second, output) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let (second, output) = sync_frame(&ctx, 1024, &mut state, &mut texture);
     let uploaded = uploaded_color_image(&output, layer_texture(&second, id))
         .expect("the ready layer texture uploads");
-    assert_eq!(uploaded.size, [2, 1]);
+    assert_eq!(uploaded.size, [1024, 1024]);
+}
+
+#[test]
+fn test_scaled_layer_keeps_its_texture_and_converts_the_committed_raster_size() {
+    let ctx = egui::Context::default();
+    let mut state = editor_state(40, 30);
+    let id = state.document.layers()[0].id;
+    let mut texture = DocumentTextureState::default();
+
+    let (first, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let first_texture = layer_texture(&first, id);
+
+    state
+        .document
+        .apply(EditCommand::TransformLayer {
+            id,
+            rect: rect([0.0, 0.0], [20.0, 15.0]),
+        })
+        .expect("the layer shrinks");
+    let (stale, output) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert_eq!(
+        stale.layer_id(id),
+        Some(first_texture),
+        "the old-size preview keeps painting until the fresh one arrives"
+    );
+    assert!(uploaded_color_image(&output, first_texture).is_none());
+    let conversions = texture.take_layer_conversions();
+    assert_eq!(conversions.len(), 1);
+    assert_eq!(conversions[0].preview, [20, 15]);
+
+    let job = texture.start_layer(id).expect("the layer job starts");
+    let ready = egui::ColorImage::from_rgba_unmultiplied([20, 15], &[0; 20 * 15 * 4]);
+    assert!(texture.apply_layer(id, job, ready));
+    let (fresh, output) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let uploaded = uploaded_color_image(&output, layer_texture(&fresh, id))
+        .expect("the resampled preview uploads");
+    assert_eq!(uploaded.size, [20, 15]);
+}
+
+#[test]
+fn test_stale_ready_preview_does_not_replace_the_current_texture() {
+    let ctx = egui::Context::default();
+    let mut state = editor_state(40, 30);
+    let id = state.document.layers()[0].id;
+    let mut texture = DocumentTextureState::default();
+
+    let (first, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let current = layer_texture(&first, id);
+
+    state
+        .document
+        .apply(EditCommand::TransformLayer {
+            id,
+            rect: rect([0.0, 0.0], [20.0, 15.0]),
+        })
+        .expect("the layer shrinks");
+    let _ = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let conversions = texture.take_layer_conversions();
+    assert_eq!(conversions[0].preview, [20, 15]);
+    let job = texture.start_layer(id).expect("the job starts");
+
+    assert!(state.undo(), "the resize is undone");
+    let (restored, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert_eq!(restored.layer_id(id), Some(current));
+
+    let stale = egui::ColorImage::from_rgba_unmultiplied([20, 15], &[0; 20 * 15 * 4]);
+    assert!(texture.apply_layer(id, job, stale));
+    let (after, output) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert_eq!(
+        after.layer_id(id),
+        Some(current),
+        "the current texture stays after a stale preview arrives"
+    );
+    assert!(
+        uploaded_color_image(&output, current).is_none(),
+        "a stale preview is not uploaded over the current texture"
+    );
+    assert!(
+        texture.take_layer_conversions().is_empty(),
+        "the current texture needs no conversion"
+    );
+}
+
+#[test]
+fn test_layer_preview_size_resamples_to_the_committed_raster_size() {
+    let native = image_layer([400, 200], rect([0.0, 0.0], [400.0, 200.0]));
+    assert_eq!(
+        layer_preview_size(&native, 2048),
+        [400, 200],
+        "a layer that fills its pixels keeps them"
+    );
+
+    let scaled_down = image_layer([400, 200], rect([0.0, 0.0], [200.0, 100.0]));
+    assert_eq!(layer_preview_size(&scaled_down, 2048), [200, 100]);
+
+    let scaled_up = image_layer([40, 30], rect([0.0, 0.0], [80.0, 60.0]));
+    assert_eq!(layer_preview_size(&scaled_up, 2048), [80, 60]);
+
+    let capped = image_layer([4000, 2000], rect([0.0, 0.0], [4000.0, 2000.0]));
+    assert_eq!(
+        layer_preview_size(&capped, 2048),
+        [2048, 1024],
+        "the device texture limit caps the preview"
+    );
+
+    let placed = image_layer([10, 10], rect([0.0, 0.0], [10.2, 10.0]));
+    let moved = image_layer([10, 10], rect([0.4, 0.0], [10.6, 10.0]));
+    assert_eq!(
+        layer_preview_size(&placed, 2048),
+        layer_preview_size(&moved, 2048),
+        "a move keeps the preview size, so it needs no conversion"
+    );
+}
+
+#[test]
+fn test_hidden_layers_get_a_panel_thumbnail_when_the_panel_is_open() {
+    let ctx = egui::Context::default();
+    let mut state = editor_state(200, 100);
+    let base = state.document.layers()[0].id;
+    let top = add_layer(&mut state, rect([60.0, 10.0], [90.0, 40.0]));
+    state
+        .toggle_layer_visibility(base)
+        .expect("the base layer hides");
+    state.layers_panel_open = true;
+    let mut texture = DocumentTextureState::default();
+
+    let _ = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    let conversions = texture.take_thumbnail_conversions();
+    let hidden = conversions
+        .iter()
+        .find(|conversion| conversion.layer_id == base)
+        .expect("a hidden layer still gets a thumbnail");
+    assert_eq!(
+        hidden.size,
+        [56, 28],
+        "the thumbnail keeps the layer aspect"
+    );
+    assert!(
+        conversions
+            .iter()
+            .any(|conversion| conversion.layer_id == top),
+        "a visible layer gets one too"
+    );
+
+    let job = texture
+        .start_thumbnail(base)
+        .expect("the thumbnail job starts");
+    let ready = egui::ColorImage::from_rgba_unmultiplied([56, 28], &[0; 56 * 28 * 4]);
+    assert!(texture.apply_thumbnail(base, job, ready));
+    let (textures, _) = sync_frame(&ctx, 2048, &mut state, &mut texture);
+    assert!(
+        textures.thumbnail_id(base).is_some(),
+        "the hidden layer's thumbnail reaches the panel"
+    );
+}
+
+/// One image layer with full-size pixels and a separate display rectangle.
+fn image_layer(pixels: [u32; 2], rect: AnnotationRect) -> ImageLayer {
+    ImageLayer {
+        id: LayerId::next(),
+        pixels: Arc::new(RgbaImage::new(pixels[0], pixels[1])),
+        rect,
+        visible: true,
+        name: "Image".to_string(),
+    }
 }
 
 #[test]

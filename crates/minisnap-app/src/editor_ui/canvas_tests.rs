@@ -208,6 +208,7 @@ fn test_composite_from_another_canvas_size_falls_back_to_the_layers() {
             canvas_size: [90, 80],
         }),
         layers: std::collections::HashMap::from([(layer, layer_texture)]),
+        thumbnails: std::collections::HashMap::new(),
         placeholder: egui::TextureId::Managed(1_003),
     };
 

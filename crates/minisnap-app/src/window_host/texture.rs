@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use image::RgbaImage;
-use minisnap_core::document::{ImageDocument, LayerId, effect_ordinal};
+use minisnap_core::document::{ImageDocument, ImageLayer, LayerId, effect_ordinal};
 use winit::window::WindowId;
 
 use super::{WindowContent, WindowHost};
@@ -24,12 +24,17 @@ const MIN_TEXTURE_SIDE: u32 = 1;
 /// composition has a texture.
 const PLACEHOLDER_TEXTURE_SIDE: usize = 1;
 
+/// Longest side, in pixels, of a layer thumbnail the `Layers` panel shows.
+///
+/// About twice the 28-point thumbnail, so it stays sharp on a Retina display.
+const LAYER_THUMBNAIL_SIDE: u32 = 56;
+
 /// Largest total pixel count one redraw converts on this thread; the rest go
 /// to worker threads.
 ///
 /// The budget is shared by every layer of the frame. A conversion costs about
-/// 0.8 ns per pixel, so 8 MP costs about 6.4 ms. A layer whose downscaled
-/// preview is needed always goes to a worker.
+/// 0.8 ns per pixel, so 8 MP costs about 6.4 ms. A layer whose resampled preview
+/// is needed always goes to a worker.
 pub(super) const SYNC_TEXTURE_PIXELS: u64 = 8_000_000;
 
 /// Texture identity, preview size, and device limit a worker converts.
@@ -44,15 +49,22 @@ pub struct TextureConversion {
     pub max_side: u32,
 }
 
-/// Identity, preview size, and device limit of one layer texture conversion.
+/// Identity and preview size of one layer texture conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerTextureConversion {
     /// Layer whose pixels a worker converts.
     pub layer_id: LayerId,
     /// Size the texture is uploaded at.
     pub preview: [u32; 2],
-    /// Device texture limit at the frame that requested the conversion.
-    pub max_side: u32,
+}
+
+/// Identity and thumbnail size of one `Layers` panel thumbnail conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayerThumbnailConversion {
+    /// Layer whose pixels a worker converts.
+    pub layer_id: LayerId,
+    /// Size of the thumbnail the worker builds.
+    pub size: [u32; 2],
 }
 
 /// Pixels of an editor document as an egui texture.
@@ -100,6 +112,9 @@ enum LayerTextureJob {
 struct LayerTextureState {
     /// Uploaded texture, absent until the first upload.
     handle: Option<egui::TextureHandle>,
+    /// Size in pixels of the raster in `handle`, so a stale preview is rebuilt
+    /// when the layer paints at another size.
+    size: Option<[u32; 2]>,
     /// Conversion worker state.
     job: LayerTextureJob,
     /// Whether a redraw already asked the app loop to start the conversion.
@@ -115,6 +130,8 @@ pub(super) struct DocumentTextureState {
     texture: DocumentTexture,
     /// One texture per image layer, retained while history can still reach it.
     layers: HashMap<LayerId, LayerTextureState>,
+    /// One small panel thumbnail per image layer, retained with the layer.
+    thumbnails: HashMap<LayerId, LayerTextureState>,
     /// Neutral 1x1 texture shown while a layer has no handle yet.
     placeholder: Option<egui::TextureHandle>,
     /// At most one temporary handle for the key a live effect drag omits, with
@@ -126,6 +143,8 @@ pub(super) struct DocumentTextureState {
     pub(super) requested: Option<TextureConversion>,
     /// Layer conversions a redraw requested, waiting for the app loop.
     pub(super) requested_layers: Vec<LayerTextureConversion>,
+    /// Panel thumbnail conversions a redraw requested, waiting for the app loop.
+    pub(super) requested_thumbnails: Vec<LayerThumbnailConversion>,
 }
 
 impl DocumentTextureState {
@@ -245,9 +264,11 @@ impl DocumentTextureState {
         }
     }
 
-    /// Drop layer textures that neither the document nor its history reaches.
+    /// Drop layer textures and thumbnails that neither the document nor its
+    /// history reaches.
     fn retain_layers(&mut self, referenced: &std::collections::HashSet<LayerId>) {
         self.layers.retain(|id, _| referenced.contains(id));
+        self.thumbnails.retain(|id, _| referenced.contains(id));
     }
 
     /// Take the layer conversions a redraw requested.
@@ -255,16 +276,19 @@ impl DocumentTextureState {
         std::mem::take(&mut self.requested_layers)
     }
 
+    /// Take the panel thumbnail conversions a redraw requested.
+    fn take_thumbnail_conversions(&mut self) -> Vec<LayerThumbnailConversion> {
+        std::mem::take(&mut self.requested_thumbnails)
+    }
+
     /// Start a layer conversion job and return its identity.
     fn start_layer(&mut self, layer_id: LayerId) -> Option<TextureJobId> {
-        let entry = self.layers.get_mut(&layer_id)?;
-        if matches!(entry.job, LayerTextureJob::Converting { .. }) {
-            return None;
-        }
-        let id = TextureJobId::next();
-        entry.job = LayerTextureJob::Converting { id };
-        entry.queued = false;
-        Some(id)
+        start_layer_job(&mut self.layers, layer_id)
+    }
+
+    /// Start a panel thumbnail conversion job and return its identity.
+    fn start_thumbnail(&mut self, layer_id: LayerId) -> Option<TextureJobId> {
+        start_layer_job(&mut self.thumbnails, layer_id)
     }
 
     /// Apply a finished layer conversion result.
@@ -274,25 +298,27 @@ impl DocumentTextureState {
         job_id: TextureJobId,
         color_image: egui::ColorImage,
     ) -> bool {
-        let Some(entry) = self.layers.get_mut(&layer_id) else {
-            return false;
-        };
-        if !matches!(entry.job, LayerTextureJob::Converting { id } if id == job_id) {
-            return false;
-        }
-        entry.job = LayerTextureJob::Idle;
-        entry.ready = Some(color_image);
-        true
+        apply_layer_job(&mut self.layers, layer_id, job_id, color_image)
+    }
+
+    /// Apply a finished panel thumbnail conversion result.
+    fn apply_thumbnail(
+        &mut self,
+        layer_id: LayerId,
+        job_id: TextureJobId,
+        color_image: egui::ColorImage,
+    ) -> bool {
+        apply_layer_job(&mut self.thumbnails, layer_id, job_id, color_image)
     }
 
     /// Clear a layer conversion job whose worker could not start.
     fn abandon_layer(&mut self, layer_id: LayerId, job_id: TextureJobId) {
-        if let Some(entry) = self.layers.get_mut(&layer_id)
-            && matches!(entry.job, LayerTextureJob::Converting { id } if id == job_id)
-        {
-            entry.job = LayerTextureJob::Idle;
-            entry.queued = false;
-        }
+        abandon_layer_job(&mut self.layers, layer_id, job_id);
+    }
+
+    /// Clear a panel thumbnail conversion job whose worker could not start.
+    fn abandon_thumbnail(&mut self, layer_id: LayerId, job_id: TextureJobId) {
+        abandon_layer_job(&mut self.thumbnails, layer_id, job_id);
     }
 
     /// Conversion a worker must run for one editor frame, if any.
@@ -329,6 +355,84 @@ impl DocumentTextureState {
             self.job = TextureJob::Idle;
         }
     }
+}
+
+/// Start a conversion job in one layer cache and return its identity.
+fn start_layer_job(
+    cache: &mut HashMap<LayerId, LayerTextureState>,
+    layer_id: LayerId,
+) -> Option<TextureJobId> {
+    let entry = cache.get_mut(&layer_id)?;
+    if matches!(entry.job, LayerTextureJob::Converting { .. }) {
+        return None;
+    }
+    let id = TextureJobId::next();
+    entry.job = LayerTextureJob::Converting { id };
+    entry.queued = false;
+    Some(id)
+}
+
+/// Store a finished conversion in one layer cache.
+fn apply_layer_job(
+    cache: &mut HashMap<LayerId, LayerTextureState>,
+    layer_id: LayerId,
+    job_id: TextureJobId,
+    color_image: egui::ColorImage,
+) -> bool {
+    let Some(entry) = cache.get_mut(&layer_id) else {
+        return false;
+    };
+    if !matches!(entry.job, LayerTextureJob::Converting { id } if id == job_id) {
+        return false;
+    }
+    entry.job = LayerTextureJob::Idle;
+    entry.ready = Some(color_image);
+    true
+}
+
+/// Clear a conversion job in one layer cache whose worker could not start.
+fn abandon_layer_job(
+    cache: &mut HashMap<LayerId, LayerTextureState>,
+    layer_id: LayerId,
+    job_id: TextureJobId,
+) {
+    if let Some(entry) = cache.get_mut(&layer_id)
+        && matches!(entry.job, LayerTextureJob::Converting { id } if id == job_id)
+    {
+        entry.job = LayerTextureJob::Idle;
+        entry.queued = false;
+    }
+}
+
+/// Size of the texture the editor builds for one layer's canvas pixels.
+///
+/// The layer is resampled to the whole-pixel size it paints at, capped by the
+/// device texture limit. A layer whose rectangle equals its pixel size is
+/// converted without resampling, and a pure move keeps the rectangle's size so
+/// it never rebuilds the texture.
+fn layer_preview_size(layer: &ImageLayer, max_side: u32) -> [u32; 2] {
+    texture_size_within_limit(layer_display_size(layer), max_side)
+}
+
+/// Whole-pixel size one layer paints at, independent of where it sits.
+fn layer_display_size(layer: &ImageLayer) -> [u32; 2] {
+    [
+        (layer.rect.width().round() as u32).max(MIN_TEXTURE_SIDE),
+        (layer.rect.height().round() as u32).max(MIN_TEXTURE_SIDE),
+    ]
+}
+
+/// Size of the small thumbnail the `Layers` panel shows for one layer.
+fn layer_thumbnail_size(layer: &ImageLayer) -> [u32; 2] {
+    texture_size_within_limit(
+        [layer.pixels.width(), layer.pixels.height()],
+        LAYER_THUMBNAIL_SIDE,
+    )
+}
+
+/// Size of a converted color image, in pixels.
+fn color_image_size(color_image: &egui::ColorImage) -> [u32; 2] {
+    [color_image.size[0] as u32, color_image.size[1] as u32]
 }
 
 /// Largest size of a texture that keeps the document's aspect ratio.
@@ -497,13 +601,17 @@ fn upload_layer_image(
     id
 }
 
-/// Upload layers and the composite the frame paints, and return their ids.
+/// Upload layers, panel thumbnails, and the composite the frame paints, and
+/// return their ids.
 ///
-/// Every visible layer gets its own texture, uploaded in-frame while the
-/// redraw's shared [`SYNC_TEXTURE_PIXELS`] budget lasts, or on a worker
-/// otherwise. A document with pixel effects or frozen ink instead needs one
-/// baked composite texture; while a layer drag has travelled the composite is
-/// withheld so the canvas falls back to the layer textures.
+/// Every visible layer gets its own texture, converted from the layer's source
+/// pixels to the size it paints at. A layer already at that size is uploaded
+/// in-frame while the redraw's shared [`SYNC_TEXTURE_PIXELS`] budget lasts;
+/// anything that needs resampling goes to a worker. While the `Layers` panel is
+/// open every layer, visible or hidden, gets a small thumbnail on a worker. A
+/// document with pixel effects or frozen ink instead needs one baked composite
+/// texture; while a layer drag has travelled the composite is withheld so the
+/// canvas falls back to the layer textures.
 pub(super) fn sync_document_texture(
     ctx: &egui::Context,
     state: &mut EditorState,
@@ -520,23 +628,32 @@ pub(super) fn sync_document_texture(
         }
         let id = layer.id;
         let entry = texture.layers.entry(id).or_default();
+        let preview = layer_preview_size(layer, max_side);
 
-        if let Some(color_image) = entry.ready.take() {
+        if let Some(color_image) = entry.ready.take()
+            && color_image_size(&color_image) == preview
+        {
+            entry.size = Some(preview);
             upload_layer_image(ctx, entry, color_image);
         }
 
         if let Some(texture_id) = entry.handle.as_ref().map(egui::TextureHandle::id) {
+            // Keep painting a preview built for another size until the fresh
+            // one arrives, so undo and resize never fall back to the
+            // placeholder.
             layers.insert(id, texture_id);
-            continue;
+            if entry.size == Some(preview) {
+                continue;
+            }
         }
 
-        let original = [layer.pixels.width(), layer.pixels.height()];
-        let preview = texture_size_within_limit(original, max_side);
-        let pixels = u64::from(original[0]) * u64::from(original[1]);
+        let source = [layer.pixels.width(), layer.pixels.height()];
+        let pixels = u64::from(source[0]) * u64::from(source[1]);
         let mut request_layer = false;
-        if preview == original && pixels <= *sync_budget {
+        if preview == source && pixels <= *sync_budget {
             *sync_budget -= pixels;
             let color_image = document_color_image(&layer.pixels, preview, max_side);
+            entry.size = Some(color_image_size(&color_image));
             let texture_id = upload_layer_image(ctx, entry, color_image);
             layers.insert(id, texture_id);
         } else if !entry.queued && matches!(entry.job, LayerTextureJob::Idle) {
@@ -547,8 +664,35 @@ pub(super) fn sync_document_texture(
             texture.requested_layers.push(LayerTextureConversion {
                 layer_id: id,
                 preview,
-                max_side,
             });
+        }
+    }
+
+    let mut thumbnails = HashMap::new();
+    if state.layers_panel_open {
+        for layer in state.document.layers() {
+            let id = layer.id;
+            let entry = texture.thumbnails.entry(id).or_default();
+
+            if let Some(color_image) = entry.ready.take() {
+                upload_layer_image(ctx, entry, color_image);
+            }
+            if let Some(texture_id) = entry.handle.as_ref().map(egui::TextureHandle::id) {
+                thumbnails.insert(id, texture_id);
+                continue;
+            }
+
+            let mut request_thumbnail = false;
+            if !entry.queued && matches!(entry.job, LayerTextureJob::Idle) {
+                entry.queued = true;
+                request_thumbnail = true;
+            }
+            if request_thumbnail {
+                texture.requested_thumbnails.push(LayerThumbnailConversion {
+                    layer_id: id,
+                    size: layer_thumbnail_size(layer),
+                });
+            }
         }
     }
 
@@ -591,6 +735,7 @@ pub(super) fn sync_document_texture(
     EditorTextures {
         composite,
         layers,
+        thumbnails,
         placeholder: placeholder_texture_id(ctx, texture),
     }
 }
@@ -677,6 +822,17 @@ impl WindowHost {
             .unwrap_or_default()
     }
 
+    /// Take the panel thumbnail conversions a redraw requested.
+    pub fn take_layer_thumbnail_conversions(
+        &mut self,
+        window_id: WindowId,
+    ) -> Vec<LayerThumbnailConversion> {
+        self.windows
+            .get_mut(&window_id)
+            .map(|managed| managed.document_texture.take_thumbnail_conversions())
+            .unwrap_or_default()
+    }
+
     /// Start the conversion job for one layer and return its identity.
     pub fn start_layer_texture(
         &mut self,
@@ -687,6 +843,19 @@ impl WindowHost {
             .get_mut(&window_id)?
             .document_texture
             .start_layer(layer_id)
+    }
+
+    /// Start the panel thumbnail conversion job for one layer and return its
+    /// identity.
+    pub fn start_layer_thumbnail(
+        &mut self,
+        window_id: WindowId,
+        layer_id: LayerId,
+    ) -> Option<TextureJobId> {
+        self.windows
+            .get_mut(&window_id)?
+            .document_texture
+            .start_thumbnail(layer_id)
     }
 
     /// Clear a composite conversion job whose worker could not start.
@@ -705,6 +874,18 @@ impl WindowHost {
     ) {
         if let Some(managed) = self.windows.get_mut(&window_id) {
             managed.document_texture.abandon_layer(layer_id, job_id);
+        }
+    }
+
+    /// Clear a panel thumbnail conversion job whose worker could not start.
+    pub fn abandon_layer_thumbnail(
+        &mut self,
+        window_id: WindowId,
+        layer_id: LayerId,
+        job_id: TextureJobId,
+    ) {
+        if let Some(managed) = self.windows.get_mut(&window_id) {
+            managed.document_texture.abandon_thumbnail(layer_id, job_id);
         }
     }
 
@@ -746,6 +927,27 @@ impl WindowHost {
         let applied = managed
             .document_texture
             .apply_layer(layer_id, job_id, color_image);
+        if applied {
+            managed.window.request_redraw();
+        }
+        applied
+    }
+
+    /// Apply a finished panel thumbnail conversion and request a redraw when it
+    /// fits.
+    pub fn apply_layer_thumbnail(
+        &mut self,
+        window_id: WindowId,
+        layer_id: LayerId,
+        job_id: TextureJobId,
+        color_image: egui::ColorImage,
+    ) -> bool {
+        let Some(managed) = self.windows.get_mut(&window_id) else {
+            return false;
+        };
+        let applied = managed
+            .document_texture
+            .apply_thumbnail(layer_id, job_id, color_image);
         if applied {
             managed.window.request_redraw();
         }

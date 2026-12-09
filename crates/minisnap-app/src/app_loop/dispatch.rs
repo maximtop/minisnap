@@ -98,6 +98,9 @@ impl ApplicationHandler<AppEvent> for AppState {
             for conversion in self.window_host.take_layer_texture_conversions(window_id) {
                 self.start_layer_texture_conversion(window_id, conversion);
             }
+            for conversion in self.window_host.take_layer_thumbnail_conversions(window_id) {
+                self.start_layer_thumbnail_conversion(window_id, conversion);
+            }
         }
     }
 
@@ -352,6 +355,24 @@ impl ApplicationHandler<AppEvent> for AppState {
                         layer_id = ?layer_id,
                         job_id = ?job_id,
                         "a converted layer texture was dropped"
+                    );
+                }
+            }
+            AppEvent::LayerThumbnailFinished {
+                window_id,
+                layer_id,
+                job_id,
+                color_image,
+            } => {
+                if !self
+                    .window_host
+                    .apply_layer_thumbnail(window_id, layer_id, job_id, color_image)
+                {
+                    tracing::debug!(
+                        window_id = ?window_id,
+                        layer_id = ?layer_id,
+                        job_id = ?job_id,
+                        "a converted layer thumbnail was dropped"
                     );
                 }
             }

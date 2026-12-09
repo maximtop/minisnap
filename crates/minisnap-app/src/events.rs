@@ -168,6 +168,17 @@ pub enum AppEvent {
         /// Converted pixels for the layer texture.
         color_image: egui::ColorImage,
     },
+    /// One image layer's `Layers` panel thumbnail finished converting on a worker.
+    LayerThumbnailFinished {
+        /// Editor window the layer belongs to.
+        window_id: WindowId,
+        /// Layer the converted pixels belong to.
+        layer_id: LayerId,
+        /// Conversion job that finished.
+        job_id: TextureJobId,
+        /// Converted pixels for the panel thumbnail.
+        color_image: egui::ColorImage,
+    },
     UploadFinished {
         window_id: WindowId,
         upload_id: UploadId,

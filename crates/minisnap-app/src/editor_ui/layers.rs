@@ -2,7 +2,8 @@
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Color32, Layout, PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
+    Align, Color32, Layout, PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
+    TextureId, Vec2,
 };
 use minisnap_core::document::LayerId;
 
@@ -349,6 +350,35 @@ fn draw_insertion_line(painter: &egui::Painter, tokens: &theme::Tokens, rows: &[
     );
 }
 
+/// Fit a layer's pixel `size` inside `outer` by aspect ratio and centre it.
+fn thumbnail_fit(outer: Rect, size: [u32; 2]) -> Rect {
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let scale = (outer.width() / width).min(outer.height() / height);
+    Rect::from_center_size(outer.center(), Vec2::new(width * scale, height * scale))
+}
+
+/// Paint one layer's thumbnail into `rect`, letterboxed by aspect ratio, and
+/// dim it with `dim` when the layer is hidden.
+fn paint_layer_thumbnail(
+    painter: &egui::Painter,
+    rect: Rect,
+    size: [u32; 2],
+    texture: TextureId,
+    dim: Option<Color32>,
+) {
+    let fitted = thumbnail_fit(rect, size);
+    painter.image(
+        texture,
+        fitted,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+    if let Some(color) = dim {
+        painter.rect_filled(fitted, 0.0, color);
+    }
+}
+
 /// Draw the compact chip that follows the pointer while a row is dragged.
 fn draw_row_ghost(
     ui: &mut egui::Ui,
@@ -396,16 +426,11 @@ fn draw_row_ghost(
         ),
         Vec2::splat(GHOST_THUMB_SIDE),
     );
-    let texture = textures.layer_id(layer.id).unwrap_or(textures.placeholder);
-    painter.image(
-        texture,
-        thumb,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-        Color32::WHITE,
-    );
-    if !layer.visible {
-        painter.rect_filled(thumb, 0.0, tokens.chrome.gamma_multiply(0.55));
-    }
+    let texture = textures
+        .thumbnail_id(layer.id)
+        .unwrap_or(textures.placeholder);
+    let dim = (!layer.visible).then(|| tokens.chrome.gamma_multiply(0.55));
+    paint_layer_thumbnail(painter, thumb, layer.size, texture, dim);
     painter.galley(
         Pos2::new(
             thumb.right() + GHOST_GAP,
@@ -558,17 +583,11 @@ fn draw_layer_row(
 
     let mut action = row_response.clicked().then_some(RowAction::Select);
 
-    let texture = textures.layer_id(layer.id).unwrap_or(textures.placeholder);
-    ui.painter().image(
-        texture,
-        layout.thumb,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-        Color32::WHITE,
-    );
-    if !layer.visible {
-        ui.painter()
-            .rect_filled(layout.thumb, 0.0, tokens.chrome.gamma_multiply(0.55));
-    }
+    let texture = textures
+        .thumbnail_id(layer.id)
+        .unwrap_or(textures.placeholder);
+    let dim = (!layer.visible).then(|| tokens.chrome.gamma_multiply(0.55));
+    paint_layer_thumbnail(ui.painter(), layout.thumb, layer.size, texture, dim);
 
     let dims = if layer.visible {
         format!("{} × {}", layer.size[0], layer.size[1])

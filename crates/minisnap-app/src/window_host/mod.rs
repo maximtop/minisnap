@@ -28,7 +28,9 @@ pub(crate) use surface::WindowRedrawAction;
 use texture::DocumentTextureState;
 #[cfg(doc)]
 pub(crate) use texture::texture_size_within_limit;
-pub(crate) use texture::{LayerTextureConversion, TextureApply, TextureConversion};
+pub(crate) use texture::{
+    LayerTextureConversion, LayerThumbnailConversion, TextureApply, TextureConversion,
+};
 pub(crate) use windows::DockIconTracker;
 
 /// Narrowest editor window in logical points.

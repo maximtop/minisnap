@@ -273,7 +273,6 @@ impl AppState {
             job_id,
             pixels,
             conversion.preview,
-            conversion.max_side,
             self.proxy.clone(),
         ) {
             tracing::warn!(
@@ -284,6 +283,44 @@ impl AppState {
             );
             self.window_host
                 .abandon_layer_texture(window_id, conversion.layer_id, job_id);
+        }
+    }
+
+    /// Start the worker that converts one layer into its panel thumbnail.
+    pub(super) fn start_layer_thumbnail_conversion(
+        &mut self,
+        window_id: WindowId,
+        conversion: crate::window_host::LayerThumbnailConversion,
+    ) {
+        let Some(pixels) = self
+            .window_host
+            .layer_pixels(window_id, conversion.layer_id)
+        else {
+            return;
+        };
+        let Some(job_id) = self
+            .window_host
+            .start_layer_thumbnail(window_id, conversion.layer_id)
+        else {
+            return;
+        };
+
+        if let Err(err) = runtime::spawn_layer_thumbnail(
+            window_id,
+            conversion.layer_id,
+            job_id,
+            pixels,
+            conversion.size,
+            self.proxy.clone(),
+        ) {
+            tracing::warn!(
+                error = %err,
+                window_id = ?window_id,
+                layer_id = ?conversion.layer_id,
+                "the layer thumbnail worker could not start"
+            );
+            self.window_host
+                .abandon_layer_thumbnail(window_id, conversion.layer_id, job_id);
         }
     }
 

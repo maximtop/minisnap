@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use image::{Rgba, RgbaImage};
-use minisnap_core::document::{Annotation, ImageLayer, LayerId};
+use minisnap_core::document::{Annotation, ImageLayer, LayerId, resample_image};
 use minisnap_core::render::{compose_document_pixels, compose_layers};
 
 /// Full-resolution layers and the ordered effects a texture conversion needs.
@@ -54,13 +54,16 @@ pub struct CompositeTexture {
 ///
 /// `composite` is the baked frame for a document with pixel effects or frozen
 /// ink. Without those, `layers` holds one texture per visible layer and the
-/// canvas draws them itself.
+/// canvas draws them itself. `thumbnails` holds one small texture per layer for
+/// the `Layers` panel, visible or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorTextures {
     /// Baked composition, when the document has pixel effects or frozen ink.
     pub composite: Option<CompositeTexture>,
     /// One texture per image layer, keyed by the layer identity.
     pub layers: HashMap<LayerId, egui::TextureId>,
+    /// One small panel thumbnail per image layer, keyed by the layer identity.
+    pub thumbnails: HashMap<LayerId, egui::TextureId>,
     /// Transparent 1x1 texture shown while a layer or the composition converts.
     pub placeholder: egui::TextureId,
 }
@@ -71,6 +74,7 @@ impl EditorTextures {
         Self {
             composite: None,
             layers: HashMap::new(),
+            thumbnails: HashMap::new(),
             placeholder: id,
         }
     }
@@ -78,6 +82,11 @@ impl EditorTextures {
     /// Texture painted for one image layer.
     pub fn layer_id(&self, id: LayerId) -> Option<egui::TextureId> {
         self.layers.get(&id).copied()
+    }
+
+    /// Panel thumbnail painted for one image layer.
+    pub fn thumbnail_id(&self, id: LayerId) -> Option<egui::TextureId> {
+        self.thumbnails.get(&id).copied()
     }
 }
 
@@ -150,6 +159,28 @@ pub fn document_color_image(
             "converting a downscaled preview of a document above the maximum texture side"
         );
         thumbnail_to_egui_color_image(image, preview)
+    }
+}
+
+/// Convert one layer's pixels into the color image uploaded as its texture.
+///
+/// `size` is the size the layer paints at in the document, capped by the device
+/// texture limit. A layer already at that size is converted without resampling;
+/// any other goes through the same `Lanczos3` path export uses.
+pub fn layer_color_image(image: &RgbaImage, size: [u32; 2]) -> egui::ColorImage {
+    if [image.width(), image.height()] == size {
+        image_to_egui_color_image(image)
+    } else {
+        image_to_egui_color_image(&resample_image(image, size[0], size[1]))
+    }
+}
+
+/// Convert one layer's pixels into the small image the `Layers` panel shows.
+pub fn layer_thumbnail_color_image(image: &RgbaImage, size: [u32; 2]) -> egui::ColorImage {
+    if [image.width(), image.height()] == size {
+        image_to_egui_color_image(image)
+    } else {
+        thumbnail_to_egui_color_image(image, size)
     }
 }
 

@@ -425,9 +425,11 @@ minisnap is a long-lived menu bar process. Design for that:
   image as a top layer centred in the viewport, selects it, switches to
   `Select` (`V`), and opens the `Layers` panel at two layers. An empty,
   text-only, or unreadable clipboard leaves the document and both status slots
-  untouched. `WindowHost` caches one GPU texture per `LayerId`, keeps textures
-  reachable from undo and redo, and builds a single composite texture on the
-  texture worker only when the document has pixel effects or frozen ink. A live
+  untouched. `WindowHost` caches one GPU texture per `LayerId`, resampled with
+  the export `Lanczos3` path to the size the layer paints at, plus a small
+  thumbnail per `LayerId` for the `Layers` panel. It keeps textures reachable
+  from undo and redo, and builds a single composite texture on the texture
+  worker only when the document has pixel effects or frozen ink. A live
   layer drag paints the cached layer textures and the effect outlines until the
   release. See `editor_state/layer_edit.rs` and `editor_ui/layers.rs`.
 - Each editor window owns its `EditorState` and `ImageDocument`, and each
