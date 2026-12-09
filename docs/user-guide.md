@@ -207,7 +207,7 @@ builds use SFTP. Recordings always use SFTP.
 **Stable** follows ordinary releases. **Nightly** also accepts prereleases.
 The initial channel matches the installed build. Signed, notarized nightly
 zips appear on [GitHub Releases](https://github.com/maximtop/minisnap/releases).
-The nightly job runs at 03:00 UTC when master has changed or its release zip
+The nightly job runs at 03:17 UTC when master has changed or its release zip
 is missing. Maintainers can also start a build from Actions. Tags use
 `v<base>-nightly.<YYYYMMDD>.<n>` with the app version, UTC date, and daily
 build number. The newest seven nightly releases and their tags are kept.
