@@ -106,16 +106,18 @@ fn test_compose_layers_region_matches_the_cropped_full_composition() {
         ),
     ];
     let canvas = [40, 30];
-    let region = (8, 5, 15, 12);
-
     let full = compose_layers(&layers, canvas);
-    let expected = imageops::crop_imm(&full, region.0, region.1, region.2, region.3).to_image();
 
-    assert_eq!(
-        compose_layers_region(&layers, canvas, region),
-        expected,
-        "a region compose must match the full composition cut to the same region"
-    );
+    // A small region samples only the pixels it needs; a region over most of a
+    // scaled layer resizes the whole layer and cuts the region out of it.
+    for region in [(8, 5, 15, 12), (4, 2, 36, 28)] {
+        let expected = imageops::crop_imm(&full, region.0, region.1, region.2, region.3).to_image();
+        assert_eq!(
+            compose_layers_region(&layers, canvas, region),
+            expected,
+            "a region compose {region:?} must match the full composition cut to the same region"
+        );
+    }
 }
 
 #[test]

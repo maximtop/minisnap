@@ -3,6 +3,14 @@ use image::{RgbaImage, imageops};
 use crate::document::{Annotation, AnnotationRect, ImageLayer};
 use crate::resample::{PixelRegion, resample_image, resample_image_region};
 
+/// Share of a scaled layer's output above which a region compose resizes the
+/// whole layer instead of sampling only the region.
+///
+/// The region sampler holds its float window, its horizontal intermediate, and
+/// its result at the same time, so over most of a layer it peaks higher than
+/// the full resize, which holds one intermediate and the output.
+const REGION_RESAMPLE_MAX_COVERAGE: f32 = 0.5;
+
 /// Compose every visible image layer onto transparent pixels of `canvas_size`.
 ///
 /// A single visible layer that fills the canvas at its native pixel size is
@@ -69,9 +77,10 @@ fn compose_layer(canvas: &mut RgbaImage, layer: &ImageLayer) {
 /// Compose the visible layers into one rectangle of the canvas.
 ///
 /// The result is exactly `region` of [`compose_layers`] for the same layers:
-/// layers outside the region are skipped, and a scaled layer is resampled only
-/// where the region covers its target pixels, with the ratio, phase and filter
-/// taps of the whole layer.
+/// layers outside the region are skipped, and a scaled layer is resampled with
+/// the ratio, phase, and filter taps of the whole layer, sampling only the
+/// region's pixels or resizing the whole layer and cutting it when the region
+/// covers most of it.
 pub(crate) fn compose_layers_region(
     layers: &[ImageLayer],
     canvas_size: [u32; 2],
@@ -100,6 +109,11 @@ pub(crate) fn compose_layers_region(
     canvas
 }
 
+/// Share of a layer's output pixels that a region covers.
+fn region_coverage(width: u32, height: u32, target_width: u32, target_height: u32) -> f32 {
+    (width as f32 * height as f32) / (target_width as f32 * target_height as f32)
+}
+
 /// Draw the part of one layer that lands inside `region` into a region canvas.
 fn compose_layer_region(canvas: &mut RgbaImage, layer: &ImageLayer, region: PixelRegion) {
     let Some((x, y, target_width, target_height)) = layer_pixel_coverage(layer.rect) else {
@@ -119,6 +133,11 @@ fn compose_layer_region(canvas: &mut RgbaImage, layer: &ImageLayer, region: Pixe
     let height = (bottom - top) as u32;
     let pixels = if layer.pixels.width() == target_width && layer.pixels.height() == target_height {
         imageops::crop_imm(layer.pixels.as_ref(), target_x, target_y, width, height).to_image()
+    } else if region_coverage(width, height, target_width, target_height)
+        > REGION_RESAMPLE_MAX_COVERAGE
+    {
+        let scaled = resample_image(&layer.pixels, target_width, target_height);
+        imageops::crop_imm(&scaled, target_x, target_y, width, height).to_image()
     } else {
         resample_image_region(
             &layer.pixels,

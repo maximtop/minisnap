@@ -4,7 +4,7 @@ use image::imageops;
 use tiny_skia::Rect;
 
 use crate::effects::{apply_effects, blur_prefix_reach, composite_over, dim_image};
-use crate::render::{annotation_bounds, bake_ink_layer, compose_layers_region, layer_fills_canvas};
+use crate::render::{annotation_bounds, bake_ink_layer, compose_layers_region};
 
 use super::canvas::{shift_annotation, shift_annotations};
 use super::{
@@ -30,23 +30,11 @@ impl ImageDocument {
             .saturating_add(reach)
             .min(self.height())
             .saturating_sub(source_y);
-        // A single native layer already is the canvas, so crop its buffer
-        // directly; other layers are composed over the region alone.
-        let composed = match self.native_single_layer() {
-            Some(layer) => imageops::crop_imm(
-                layer.pixels.as_ref(),
-                source_x,
-                source_y,
-                source_width,
-                source_height,
-            )
-            .to_image(),
-            None => compose_layers_region(
-                &self.layers,
-                self.canvas_size,
-                (source_x, source_y, source_width, source_height),
-            ),
-        };
+        let composed = compose_layers_region(
+            &self.layers,
+            self.canvas_size,
+            (source_x, source_y, source_width, source_height),
+        );
 
         let mut cropped_base = if crop.blur_prefix.is_empty() {
             composed
@@ -94,15 +82,6 @@ impl ImageDocument {
         self.frozen_ink = frozen;
         self.annotations = crop.kept;
         Ok(())
-    }
-
-    /// The visible layer when it alone fills the canvas at native resolution.
-    fn native_single_layer(&self) -> Option<&ImageLayer> {
-        let mut visible = self.layers.iter().filter(|layer| layer.visible);
-        match (visible.next(), visible.next()) {
-            (Some(layer), None) if layer_fills_canvas(layer, self.canvas_size) => Some(layer),
-            _ => None,
-        }
     }
 
     fn clamped_crop(&self, rect: CropRect) -> Result<(u32, u32, u32, u32), DocumentError> {

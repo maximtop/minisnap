@@ -151,10 +151,13 @@ pub(super) fn draw_layers_panel(
 
             // egui does not call a press and release in one frame a drag, so a
             // quick flick would be lost; the ordered events still show the row
-            // body it pressed, its travel, and the release that ended it.
+            // body it pressed, its travel, and the release that ended it. A
+            // press the panel does not own, such as one on the row context menu
+            // above it, is not a flick of the row underneath.
             if dragging.is_none()
                 && !ctx.input(|input| input.key_pressed(egui::Key::Escape))
                 && let Some(press) = super::pointer::press_pointer_pos(ctx)
+                && ctx.layer_id_at(press) == Some(ui.layer_id())
                 && drop_area.is_some_and(|area| area.contains(press))
                 && let Some((release, _)) = super::pointer::release_after_press(ctx)
                 && super::pointer::travelled_past_click_distance(ctx, press, release)

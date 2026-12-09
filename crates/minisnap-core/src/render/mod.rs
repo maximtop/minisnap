@@ -8,8 +8,8 @@ use crate::document::{Annotation, AnnotationRect, ImageDocument};
 
 mod compose;
 
+pub(crate) use compose::compose_layers_region;
 pub use compose::{compose_document_pixels, compose_layers, layer_pixel_coverage};
-pub(crate) use compose::{compose_layers_region, layer_fills_canvas};
 
 /// Opacity applied to every highlight annotation, in the preview and on export
 /// (~40%).

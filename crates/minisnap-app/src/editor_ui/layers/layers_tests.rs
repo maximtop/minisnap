@@ -532,6 +532,36 @@ fn test_one_frame_layer_flick_reorders_the_stack() {
 }
 
 #[test]
+fn test_one_frame_flick_from_the_row_menu_keeps_the_order() {
+    let (ctx, mut state) = two_layer_frame();
+    let top = state.document.layers()[1].id;
+    open_row_menu(&ctx, &mut state, "layer_row_0");
+    state.document = state.document.snapshot_without_history();
+
+    // The press lands on the menu, over the row it was opened from.
+    let menu = rect_of("layer_menu_front");
+    let from = egui::pos2(menu.left() + 10.0, menu.top() + 2.0);
+    let to = rect_of("layer_row_1").center() + egui::vec2(0.0, 1.0);
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![
+            egui::Event::PointerMoved(from),
+            button_event(from, egui::PointerButton::Primary, true),
+            egui::Event::PointerMoved(to),
+            button_event(to, egui::PointerButton::Primary, false),
+        ],
+    );
+
+    assert_eq!(
+        state.document.layer_index(top),
+        Some(1),
+        "a flick that starts on the menu must not move the row under it"
+    );
+    assert!(!state.document.can_undo(), "the flick adds no undo step");
+}
+
+#[test]
 fn test_layer_context_menu_disables_the_edge_items() {
     let (ctx, mut state) = two_layer_frame();
 

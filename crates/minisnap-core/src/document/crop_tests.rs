@@ -707,10 +707,6 @@ fn test_crop_flattens_visible_layers_drops_hidden_and_undoes() {
 #[test]
 fn test_crop_of_a_single_native_layer_uses_the_layer_buffer() {
     let mut doc = ImageDocument::new(gradient_image(20, 20));
-    assert!(
-        doc.native_single_layer().is_some(),
-        "a fresh document is one native layer"
-    );
     let source = doc.layers[0].pixels.clone();
 
     doc.apply(EditCommand::Crop(CropRect {
