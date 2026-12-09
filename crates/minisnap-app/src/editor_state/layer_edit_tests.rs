@@ -64,7 +64,7 @@ fn test_select_tool_prioritizes_annotations_before_top_visible_layer() {
         .expect("the top layer is hidden");
 
     let on_arrow = state
-        .select_for_select_tool([25.0, 10.0], 5.0, 1.0)
+        .select_for_select_tool([25.0, 10.0], 5.0, 1.0, true)
         .expect("the arrow is hit first");
     assert!(
         matches!(on_arrow, SelectTarget::Annotation(index, _) if index == 0),
@@ -72,7 +72,7 @@ fn test_select_tool_prioritizes_annotations_before_top_visible_layer() {
     );
 
     let on_top_layer = state
-        .select_for_select_tool([70.0, 40.0], 5.0, 1.0)
+        .select_for_select_tool([70.0, 40.0], 5.0, 1.0, true)
         .expect("the visible layer is hit");
     assert!(
         matches!(on_top_layer, SelectTarget::Layer(id, LayerGrip::Body) if id == top),
@@ -80,7 +80,7 @@ fn test_select_tool_prioritizes_annotations_before_top_visible_layer() {
     );
 
     let over_hidden = state
-        .select_for_select_tool([5.0, 70.0], 5.0, 1.0)
+        .select_for_select_tool([5.0, 70.0], 5.0, 1.0, true)
         .expect("the base layer is hit");
     assert!(
         matches!(over_hidden, SelectTarget::Layer(id, LayerGrip::Body) if id == base),

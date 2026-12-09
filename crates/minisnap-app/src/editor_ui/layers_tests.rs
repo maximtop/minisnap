@@ -482,6 +482,56 @@ fn test_escape_during_layer_drag_keeps_the_order() {
 }
 
 #[test]
+fn test_drag_release_below_the_scrolled_list_keeps_the_order() {
+    let ctx = editor_context();
+    let mut state = test_state(1600, 1200);
+    for _ in 0..16 {
+        state
+            .paste_clipboard_image(pasted_layer())
+            .expect("the layer is pasted");
+    }
+    run_frame(&ctx, &mut state, Vec::new());
+    let top = state.document.layers().last().expect("the top layer").id;
+    let row = rect_of("layer_row_0");
+    // Below the scroll viewport, where the clipped rows still extend.
+    let footer = egui::pos2(row.center().x, 690.0);
+
+    drag_row(&ctx, &mut state, "layer_row_0", footer);
+
+    assert_eq!(
+        state.document.layer_index(top),
+        Some(16),
+        "a drop outside the visible list keeps the order"
+    );
+}
+
+#[test]
+fn test_one_frame_layer_flick_reorders_the_stack() {
+    let (ctx, mut state) = two_layer_frame();
+    let top = state.document.layers()[1].id;
+    run_frame(&ctx, &mut state, Vec::new());
+    let from = rect_of("layer_row_0").center();
+    let to = rect_of("layer_row_1").center() + egui::vec2(0.0, 1.0);
+
+    run_frame(
+        &ctx,
+        &mut state,
+        vec![
+            egui::Event::PointerMoved(from),
+            button_event(from, egui::PointerButton::Primary, true),
+            egui::Event::PointerMoved(to),
+            button_event(to, egui::PointerButton::Primary, false),
+        ],
+    );
+
+    assert_eq!(
+        state.document.layer_index(top),
+        Some(0),
+        "a flick that starts and ends in one frame reorders"
+    );
+}
+
+#[test]
 fn test_layer_context_menu_disables_the_edge_items() {
     let (ctx, mut state) = two_layer_frame();
 

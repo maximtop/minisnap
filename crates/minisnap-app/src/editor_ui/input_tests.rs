@@ -2174,6 +2174,34 @@ fn test_select_tool_commits_a_layer_drag_that_finishes_in_one_frame() {
 }
 
 #[test]
+fn test_select_hover_shows_the_resize_cursor_on_a_handle_past_the_image_edge() {
+    let ctx = editor_context();
+    let mut state = test_state(200, 150);
+    let rect = AnnotationRect::from_corners([150.0, 100.0], [200.0, 150.0])
+        .expect("the test rect is finite");
+    state
+        .document
+        .apply(EditCommand::AddLayer {
+            pixels: Arc::new(RgbaImage::from_pixel(50, 50, Rgba([1, 2, 3, 255]))),
+            rect,
+            name: "Image 2".to_string(),
+        })
+        .expect("the second layer is added");
+    let id = state.document.layers().last().expect("the layer").id;
+    state.select_layer(id);
+
+    let transform = settled_canvas_transform(&ctx, &mut state);
+    let handle = image_screen_rect(&transform).right_bottom() + egui::vec2(2.0, 2.0);
+    let cursor = run_editor_cursor(&ctx, &mut state, vec![egui::Event::PointerMoved(handle)]);
+
+    assert_eq!(
+        cursor,
+        egui::CursorIcon::ResizeNwSe,
+        "a corner handle past the image edge shows its resize cursor"
+    );
+}
+
+#[test]
 fn test_select_tool_ignores_an_annotation_body_clipped_outside_the_image() {
     let ctx = editor_context();
     let mut state = test_state(40, 30);

@@ -36,22 +36,31 @@ pub(crate) enum SelectTarget {
 }
 
 impl EditorState {
-    /// What the `Select` tool starts when the pointer presses at `point`.
+    /// What the `Select` tool acts on at `point`.
     ///
     /// Annotations come first, whatever their drawing order relative to the
     /// layers, so a label above a screenshot is picked before the screenshot.
     /// A miss falls back to the topmost visible layer under the pointer.
+    ///
+    /// `inside_image` tells whether the pointer is over the image. A body hit
+    /// in the grey margin has no visible ink and falls through to the layers,
+    /// while a corner handle reaches past the edge and still counts. Hover and
+    /// press both use this check, so they never disagree about the target.
     pub(crate) fn select_for_select_tool(
         &self,
         point: [f32; 2],
         tolerance: f32,
         points_per_pixel: f32,
+        inside_image: bool,
     ) -> Option<SelectTarget> {
-        if let Some((index, grip)) = self.target_at(point, tolerance, points_per_pixel) {
-            return Some(SelectTarget::Annotation(index, grip));
-        }
-        self.layer_target_at(point, tolerance)
-            .map(|(id, grip)| SelectTarget::Layer(id, grip))
+        let annotation = self
+            .target_at(point, tolerance, points_per_pixel)
+            .filter(|(_, grip)| inside_image || *grip != Grip::Body)
+            .map(|(index, grip)| SelectTarget::Annotation(index, grip));
+        annotation.or_else(|| {
+            self.layer_target_at(point, tolerance)
+                .map(|(id, grip)| SelectTarget::Layer(id, grip))
+        })
     }
 
     /// The visible layer under `point`, and the part of it to drag.

@@ -522,14 +522,12 @@ fn update_selection_cursor(
         return;
     }
     if state.active_tool == ToolKind::Select {
-        if !image_rect_of(transform).contains(pointer) {
-            return;
-        }
         let image_point = transform.screen_to_image([pointer.x, pointer.y]);
         let Some(target) = state.select_for_select_tool(
             image_point,
             selection_tolerance(transform),
             transform.points_per_pixel(),
+            image_rect_of(transform).contains(pointer),
         ) else {
             return;
         };
@@ -591,22 +589,12 @@ fn handle_select_press(
         state.commit_text();
     }
 
-    let tolerance = selection_tolerance(transform);
-    let inside_image = image_rect_of(transform).contains(pointer);
-    let target =
-        match state.select_for_select_tool(image_point, tolerance, transform.points_per_pixel()) {
-            Some(SelectTarget::Annotation(index, grip)) if inside_image || grip != Grip::Body => {
-                Some(SelectTarget::Annotation(index, grip))
-            }
-            Some(SelectTarget::Annotation(..)) => {
-                // A clipped annotation body in the grey margin has no visible ink,
-                // so fall through to the layers and then to a cleared selection.
-                state
-                    .layer_target_at(image_point, tolerance)
-                    .map(|(id, grip)| SelectTarget::Layer(id, grip))
-            }
-            other => other,
-        };
+    let target = state.select_for_select_tool(
+        image_point,
+        selection_tolerance(transform),
+        transform.points_per_pixel(),
+        image_rect_of(transform).contains(pointer),
+    );
     match target {
         Some(SelectTarget::Annotation(index, grip)) => {
             state.selection = Some(SelectedItem::Annotation(index));
@@ -749,8 +737,8 @@ fn press_modifiers(ctx: &egui::Context) -> egui::Modifiers {
 ///
 /// A press can arm a new drag in the same frame that a release arrives; only a
 /// release after the press belongs to that drag, never the one that ended the
-/// previous gesture.
-fn release_after_press(ctx: &egui::Context) -> Option<(Pos2, egui::Modifiers)> {
+/// previous gesture. A frame with no press in its events has no such release.
+pub(super) fn release_after_press(ctx: &egui::Context) -> Option<(Pos2, egui::Modifiers)> {
     ctx.input(|input| {
         let last_press = input.events.iter().rposition(|event| {
             matches!(

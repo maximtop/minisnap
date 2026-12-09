@@ -181,17 +181,18 @@ pub(super) fn draw_layers_panel(
             ui.add_space(theme::SPACE_SM);
 
             let mut chip = None;
-            egui::ScrollArea::vertical()
+            let mut row_rects = Vec::with_capacity(rows.len());
+            let mut row_layouts = Vec::with_capacity(rows.len());
+            let scroll = egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .drag_to_scroll(false)
                 .max_height(ui.available_height())
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = LAYER_ROW_GAP;
-                    let mut row_rects = Vec::with_capacity(rows.len());
                     for (row, layer) in rows.iter().enumerate() {
                         let is_selected = selected == Some(layer.id);
                         let can_toggle = !(layer.visible && visible_count == 1);
-                        let (row_action, response, drag_started) = draw_layer_row(
+                        let (row_action, response, layout, drag_started) = draw_layer_row(
                             ui,
                             tokens,
                             row,
@@ -200,7 +201,8 @@ pub(super) fn draw_layers_panel(
                             can_toggle,
                             textures,
                         );
-                        row_rects.push(response.rect);
+                        row_rects.push(layout.highlight);
+                        row_layouts.push(layout);
                         match row_action {
                             Some(RowAction::Select) => select = Some(layer.id),
                             Some(RowAction::Toggle) => toggle = Some(layer.id),
@@ -222,57 +224,89 @@ pub(super) fn draw_layers_panel(
                             ctx.memory_mut(|memory| memory.open_popup(menu_id()));
                         }
                     }
+                });
 
-                    if let Some(id) = dragging {
-                        let (pointer, released, primary_down) = ctx.input(|input| {
-                            (
-                                input.pointer.interact_pos(),
-                                input.pointer.button_released(PointerButton::Primary),
-                                input.pointer.primary_down(),
-                            )
-                        });
-                        let list = row_rects.iter().copied().reduce(Rect::union);
-                        let drag_index = rows.iter().position(|row| row.id == id);
-                        if primary_down {
-                            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-                            if let Some(pointer) = pointer {
-                                chip = Some((id, pointer));
-                                if let Some(drag_index) = drag_index
-                                    && list.is_some_and(|list| list.contains(pointer))
-                                {
-                                    let gap = insertion_gap(&row_rects, pointer.y);
-                                    if gap != drag_index && gap != drag_index + 1 {
-                                        draw_insertion_line(ui.painter(), tokens, &row_rects, gap);
-                                    }
-                                }
+            // The scroll area clips rows past its viewport, so a pointer over
+            // the footer is not over the list. The gap it names still counts
+            // every row in the order the panel shows them.
+            let drop_area = row_rects
+                .iter()
+                .copied()
+                .reduce(Rect::union)
+                .map(|rows| rows.intersect(scroll.inner_rect));
+
+            // egui does not call a press and release in one frame a drag, so a
+            // quick flick would be lost; the ordered events still show the row
+            // body it pressed, its travel, and the release that ended it.
+            if dragging.is_none()
+                && !ctx.input(|input| input.key_pressed(egui::Key::Escape))
+                && let Some(press) = super::input::press_pointer_pos(ctx)
+                && drop_area.is_some_and(|area| area.contains(press))
+                && let Some((release, _)) = super::input::release_after_press(ctx)
+                && super::input::travelled_past_click_distance(ctx, press, release)
+                && let Some(row) = row_layouts.iter().position(|layout| {
+                    layout.highlight.contains(press)
+                        && !layout.eye.contains(press)
+                        && !layout.delete.contains(press)
+                })
+            {
+                dragging = Some(rows[row].id);
+            }
+
+            if let Some(id) = dragging {
+                let (pointer, released, primary_down) = ctx.input(|input| {
+                    (
+                        input.pointer.interact_pos(),
+                        input.pointer.button_released(PointerButton::Primary),
+                        input.pointer.primary_down(),
+                    )
+                });
+                let drag_index = rows.iter().position(|row| row.id == id);
+                if primary_down {
+                    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                    if let Some(pointer) = pointer {
+                        chip = Some((id, pointer));
+                        if let Some(drag_index) = drag_index
+                            && drop_area.is_some_and(|area| area.contains(pointer))
+                        {
+                            let gap = insertion_gap(&row_rects, pointer.y);
+                            if gap != drag_index && gap != drag_index + 1 {
+                                draw_insertion_line(
+                                    ui.painter(),
+                                    tokens,
+                                    &row_rects,
+                                    gap,
+                                    scroll.inner_rect,
+                                );
                             }
-                        } else {
-                            let inside = pointer.is_some_and(|pointer| {
-                                list.is_some_and(|list| list.contains(pointer))
-                            });
-                            if released && inside {
-                                let gap = pointer
-                                    .map_or(0, |pointer| insertion_gap(&row_rects, pointer.y));
-                                if let Some(drag_index) = drag_index {
-                                    // Removing the dragged row shifts every gap below it up by one.
-                                    let insert_display =
-                                        if drag_index < gap { gap - 1 } else { gap };
-                                    if insert_display != drag_index {
-                                        let insert_display =
-                                            insert_display.min(rows.len().saturating_sub(1));
-                                        reorder = Some((
-                                            id,
-                                            rows.len()
-                                                .saturating_sub(1)
-                                                .saturating_sub(insert_display),
-                                        ));
-                                    }
-                                }
-                            }
-                            dragging = None;
                         }
                     }
-                });
+                } else {
+                    // A quick flick puts its press, travel, and release in one
+                    // frame, so the release event is the only one that names
+                    // where it landed.
+                    let pointer = super::input::release_after_press(ctx)
+                        .map(|(pos, _)| pos)
+                        .or(pointer);
+                    if released
+                        && let Some(pointer) = pointer
+                        && drop_area.is_some_and(|area| area.contains(pointer))
+                        && let Some(drag_index) = drag_index
+                    {
+                        let gap = insertion_gap(&row_rects, pointer.y);
+                        // Removing the dragged row shifts every gap below it up by one.
+                        let insert_display = if drag_index < gap { gap - 1 } else { gap };
+                        if insert_display != drag_index {
+                            let insert_display = insert_display.min(rows.len().saturating_sub(1));
+                            reorder = Some((
+                                id,
+                                rows.len().saturating_sub(1).saturating_sub(insert_display),
+                            ));
+                        }
+                    }
+                    dragging = None;
+                }
+            }
             if let Some((id, pointer)) = chip
                 && let Some(layer) = rows.iter().find(|row| row.id == id)
             {
@@ -333,21 +367,24 @@ fn insertion_y(rows: &[Rect], gap: usize) -> f32 {
     }
 }
 
-/// Draw the accent line for a drop at `gap` between rows.
-fn draw_insertion_line(painter: &egui::Painter, tokens: &theme::Tokens, rows: &[Rect], gap: usize) {
+/// Draw the accent line for a drop at `gap` between rows, clipped to `visible`.
+fn draw_insertion_line(
+    painter: &egui::Painter,
+    tokens: &theme::Tokens,
+    rows: &[Rect],
+    gap: usize,
+    visible: Rect,
+) {
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
         return;
     };
     let y = insertion_y(rows, gap);
     let half = LAYER_INSERTION_LINE_WIDTH / 2.0;
-    painter.rect_filled(
-        Rect::from_min_max(
-            Pos2::new(first.left(), y - half),
-            Pos2::new(last.right(), y + half),
-        ),
-        half,
-        tokens.accent,
+    let line = Rect::from_min_max(
+        Pos2::new(first.left(), y - half),
+        Pos2::new(last.right(), y + half),
     );
+    painter.rect_filled(line.intersect(visible), half, tokens.accent);
 }
 
 /// Fit a layer's pixel `size` inside `outer` by aspect ratio and centre it.
@@ -538,8 +575,8 @@ fn row_layout(slot: Rect) -> RowLayout {
     }
 }
 
-/// Draw one layer row and report what it asked for, its interaction, and
-/// whether a reorder drag started on the row body.
+/// Draw one layer row and report what it asked for, its interaction, its
+/// layout, and whether a reorder drag started on the row body.
 fn draw_layer_row(
     ui: &mut egui::Ui,
     tokens: &theme::Tokens,
@@ -548,7 +585,7 @@ fn draw_layer_row(
     selected: bool,
     can_toggle: bool,
     textures: &EditorTextures,
-) -> (Option<RowAction>, egui::Response, bool) {
+) -> (Option<RowAction>, egui::Response, RowLayout, bool) {
     let drag = ui
         .ctx()
         .data(|data| data.get_temp::<Option<LayerId>>(drag_id()))
@@ -658,7 +695,7 @@ fn draw_layer_row(
         );
     }
 
-    (action, row_response, drag_started)
+    (action, row_response, layout, drag_started)
 }
 
 /// Draw an icon button in the exact `rect` a row reserved for it.
